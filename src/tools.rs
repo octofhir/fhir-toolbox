@@ -15,10 +15,15 @@ fn string<'a>(arguments: &'a Value, name: &str) -> Result<&'a str, Error> {
         .ok_or_else(|| Error::InvalidArguments(format!("{name} is required")))
 }
 
-fn limit(arguments: &Value) -> usize {
-    arguments["limit"]
-        .as_u64()
-        .map_or(DEFAULT_LIMIT, |limit| limit as usize)
+fn page(arguments: &Value) -> Result<(usize, usize), Error> {
+    let number = |key: &str, default| match arguments.get(key) {
+        None => Ok(default),
+        Some(value) => value
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or_else(|| Error::InvalidArguments(format!("{key} must be a nonnegative integer"))),
+    };
+    Ok((number("offset", 0)?, number("limit", DEFAULT_LIMIT)?))
 }
 
 fn summary(definition: &Definition) -> Value {
@@ -74,12 +79,18 @@ impl Toolbox {
     /// The tools, as the `tools` of an MCP `tools/list` result.
     pub fn tools(&self) -> Vec<Value> {
         let text = |description: &str| json!({"type": "string", "description": description});
+        let limit = json!({"type": "integer", "minimum": 0, "default": DEFAULT_LIMIT, "description": "Maximum number of results"});
+        let offset = json!({"type": "integer", "minimum": 0, "default": 0, "description": "Number of results to skip"});
         let search = json!({"type": "object", "properties": {
             "query": text("Words to find in the name, title, URL or description"),
             "type": text("The resource type a profile constrains"),
-            "limit": {"type": "integer", "description": "At most this many, 20 by default"},
+            "limit": limit, "offset": offset,
         }});
         vec![
+            json!({"name": "list_packages", "title": "List loaded packages",
+                "description": "Get the active FHIR release, loaded package IDs and counts of profiles and extensions.",
+                "annotations": {"readOnlyHint": true},
+                "inputSchema": {"type":"object","properties":{}}}),
             json!({"name": "find_profiles", "title": "Find profiles",
                 "description": "Find profiles in the loaded packages.",
                 "annotations": {"readOnlyHint": true},
@@ -90,13 +101,21 @@ impl Toolbox {
             "inputSchema": {"type": "object", "properties": {
                 "query": text("Words to find in the name, title, URL or description"),
                 "context": text("An element the extension may be used on, such as Patient"),
-                "limit": {"type": "integer", "description": "At most this many, 20 by default"},
+                "limit": limit, "offset": offset,
             }}}),
             json!({"name": "describe_profile", "title": "Describe a profile",
             "description": "What a profile or extension changes: its differential, element by element.",
             "annotations": {"readOnlyHint": true},
             "inputSchema": {"type": "object", "required": ["profile"], "properties": {
                 "profile": text("Canonical URL, URL|version or unique profile name"),
+            }}}),
+            json!({"name": "compare_profiles", "title": "Compare profile versions",
+            "description": "Compare two versions of one loaded profile or extension. Classify effective changes, including inherited rules. Counts cover all changes.",
+            "annotations": {"readOnlyHint": true},
+            "inputSchema": {"type":"object", "required":["before","after"], "properties":{
+                "before":text("Current canonical URL|version"),
+                "after":text("Proposed canonical URL|version"),
+                "limit":limit, "offset":offset,
             }}}),
             json!({"name": "validate_resource", "title": "Validate a resource",
             "description": "Validate a resource against FHIR, and a profile when one is given. Code bindings are not checked: that needs a terminology server.",
@@ -126,8 +145,22 @@ impl Toolbox {
     /// Run a tool.
     pub async fn call(&self, name: &str, arguments: &Value) -> Result<Value, Error> {
         match name {
-            "find_profiles" => Ok(self.find_profiles(arguments)),
-            "find_extensions" => Ok(self.find_extensions(arguments)),
+            "list_packages" => Ok(json!({
+                "fhir": self.version.as_str(), "packages": self.packages,
+                "profiles": self.definitions.iter().filter(|d| d.is_profile()).count(),
+                "extensions": self.definitions.iter().filter(|d| d.is_extension()).count(),
+            })),
+            "find_profiles" => self.find_profiles(arguments),
+            "find_extensions" => self.find_extensions(arguments),
+            "compare_profiles" => {
+                let (offset, limit) = page(arguments)?;
+                self.compare_profiles(
+                    string(arguments, "before")?,
+                    string(arguments, "after")?,
+                    offset,
+                    limit,
+                )
+            }
             "describe_profile" => self.describe_profile(arguments),
             "validate_resource" => self.validate_resource(arguments).await,
             "evaluate_fhirpath" => self.evaluate_fhirpath(arguments).await,
@@ -136,7 +169,8 @@ impl Toolbox {
         }
     }
 
-    fn find_profiles(&self, arguments: &Value) -> Value {
+    fn find_profiles(&self, arguments: &Value) -> Result<Value, Error> {
+        let (offset, limit) = page(arguments)?;
         let query = arguments["query"].as_str().unwrap_or_default();
         let kind = arguments["type"].as_str();
         let found: Vec<&Definition> = self
@@ -145,13 +179,14 @@ impl Toolbox {
             .filter(|definition| definition.is_profile() && definition.matches(query))
             .filter(|definition| kind.is_none_or(|kind| definition.kind() == kind))
             .collect();
-        json!({
+        Ok(json!({
             "total": found.len(),
-            "profiles": found.iter().take(limit(arguments)).map(|d| summary(d)).collect::<Vec<_>>(),
-        })
+            "profiles": found.iter().skip(offset).take(limit).map(|d| summary(d)).collect::<Vec<_>>(),
+        }))
     }
 
-    fn find_extensions(&self, arguments: &Value) -> Value {
+    fn find_extensions(&self, arguments: &Value) -> Result<Value, Error> {
+        let (offset, limit) = page(arguments)?;
         let query = arguments["query"].as_str().unwrap_or_default();
         let context = arguments["context"].as_str();
         let found: Vec<&Definition> =
@@ -166,12 +201,12 @@ impl Toolbox {
                     })
                 })
                 .collect();
-        let described = found.iter().take(limit(arguments)).map(|definition| {
+        let described = found.iter().skip(offset).take(limit).map(|definition| {
             let mut extension = summary(definition);
             extension["context"] = json!(definition.contexts());
             extension
         });
-        json!({"total": found.len(), "extensions": described.collect::<Vec<_>>()})
+        Ok(json!({"total": found.len(), "extensions": described.collect::<Vec<_>>()}))
     }
 
     fn describe_profile(&self, arguments: &Value) -> Result<Value, Error> {

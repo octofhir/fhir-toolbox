@@ -6,6 +6,7 @@
 //! a transport of your choice, or `registry` to install packages by name.
 
 mod catalog;
+mod compare;
 mod error;
 #[cfg(feature = "mcp")]
 pub mod mcp;
@@ -24,6 +25,7 @@ pub use packages::Definition;
 
 /// The FHIR packages a toolbox holds, and what works on them.
 pub struct Toolbox {
+    version: FhirVersion,
     definitions: Vec<Definition>,
     packages: Vec<String>,
     engine: Arc<FhirPathEngine>,
@@ -80,6 +82,7 @@ impl Builder {
         );
         let validator = FhirValidator::new_with_fhirpath(catalog.clone(), engine.clone());
         Ok(Toolbox {
+            version: self.version,
             definitions,
             packages,
             engine,

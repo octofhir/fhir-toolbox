@@ -217,7 +217,7 @@ async fn the_protocol_lists_and_calls_tools() {
 
     let listed = ask(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).await;
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 6, "{listed}");
+    assert_eq!(tools.len(), 8, "{listed}");
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
 
     let call = |id: i64, name: &str, arguments: Value| {
@@ -377,4 +377,94 @@ async fn invalid_or_missing_bases_cannot_yield_a_successful_validation() {
         toolbox.call("describe_profile", &args).await.unwrap();
         assert!(toolbox.call("validate_resource", &args).await.is_err());
     }
+}
+
+#[tokio::test]
+async fn compare_follows_each_versions_own_base_and_pages_results() {
+    let (_a, a) = package();
+    let (_b, b) = package();
+    let derived = "http://example.org/StructureDefinition/derived";
+    for (folder, version, min) in [(&a, "1", 0), (&b, "2", 1)] {
+        std::fs::write(
+            folder.join("package.json"),
+            json!({"name":"sample","version":version}).to_string(),
+        )
+        .unwrap();
+        edit_profile(folder, |p| {
+            p["version"] = json!(version);
+            p["differential"]["element"][1]["min"] = json!(min);
+        });
+        std::fs::write(
+            folder.join("derived.json"),
+            json!({
+                "resourceType":"StructureDefinition","url":derived, "version":version,
+                "name":"Derived", "status":"active","type":"Patient","kind":"resource",
+                "derivation":"constraint","baseDefinition":format!("{PROFILE}|{version}"),
+                "differential":{"element":[{"id":"Patient","path":"Patient"}]}
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+    let toolbox = Toolbox::builder(FhirVersion::R4)
+        .package(a.to_str().unwrap())
+        .package(b.to_str().unwrap())
+        .build()
+        .await
+        .unwrap();
+    let inventory = toolbox.call("list_packages", &json!({})).await.unwrap();
+    assert_eq!(
+        inventory,
+        json!({"fhir":"r4","packages":["sample@1","sample@2"],"profiles":4,"extensions":2})
+    );
+    let found = toolbox
+        .call(
+            "find_profiles",
+            &json!({"query":"Derived","offset":1,"limit":1}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(found["total"], 2);
+    assert_eq!(found["profiles"][0]["canonical"], format!("{derived}|2"));
+    let mut args = json!({"before":"Derived|1","after":format!("{derived}|2")});
+    let full = toolbox.call("compare_profiles", &args).await.unwrap();
+    assert_eq!(full["status"], "changed", "{full}");
+    assert_eq!(full["counts"]["breaking"], 1, "{full}");
+    let changes = full["changes"].as_array().unwrap();
+    assert!(
+        changes
+            .iter()
+            .any(|change| change["rule"] == "min-increased" && change["path"] == "Patient.name"),
+        "{full}"
+    );
+    args["offset"] = json!(1);
+    args["limit"] = json!(1);
+    let page = toolbox.call("compare_profiles", &args).await.unwrap();
+    assert_eq!(page["counts"], full["counts"]);
+    assert_eq!(
+        page["changes"],
+        json!(changes.iter().skip(1).take(1).collect::<Vec<_>>())
+    );
+    let same = toolbox
+        .call(
+            "compare_profiles",
+            &json!({"before":"Derived|2","after":"Derived|2"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(same["status"], "unchanged", "{same}");
+    assert_eq!(same["total"], 0);
+    for tool in ["find_profiles", "find_extensions", "compare_profiles"] {
+        args["offset"] = json!(-1);
+        assert!(toolbox.call(tool, &args).await.is_err());
+    }
+    assert!(
+        toolbox
+            .call(
+                "compare_profiles",
+                &json!({"before":"Derived|1","after":"NamedPatient|2"})
+            )
+            .await
+            .is_err()
+    );
 }

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add `list_packages`, semantic `compare_profiles` and paging of search and
+  comparison results.
 - Select profiles by unique name, URL or exact `URL|version`. Find and describe
   results include a reusable canonical and the StructureDefinition version.
 - Report missing, ambiguous and untranslatable profiles as tool errors. Enforce

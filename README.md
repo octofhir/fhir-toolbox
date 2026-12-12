@@ -30,9 +30,11 @@ To use it from an MCP client, run it as a stdio server:
 
 | Tool | What it does |
 |---|---|
+| `list_packages` | Active FHIR release, loaded packages and profile and extension counts |
 | `find_profiles` | Profiles in the packages, by words and by the type they constrain |
 | `find_extensions` | Extensions, by words and by where they may be used |
 | `describe_profile` | The differential of a profile or extension, element by element |
+| `compare_profiles` | Breaking changes, warnings and relaxations between versions, including inherited rules |
 | `validate_resource` | Validation against FHIR, and a profile when given |
 | `evaluate_fhirpath` | A FHIRPath expression, on a resource when given |
 | `run_view` | A SQL on FHIR ViewDefinition over resources, as rows |
@@ -58,6 +60,28 @@ works too. Ambiguous references, an unknown requested version, a wrong resource
 type or an unreadable profile or base produce a tool error. If the selected
 profile applies but the resource fails its rules, the result is `valid: false`
 with the issues. Omitting `profile` requests core validation.
+
+## Check an IG upgrade
+
+Load both packages with `-p ./v1 -p ./v2`. Check the inventory with
+`list_packages` and use `find_profiles` to look up the two canonical references.
+For example, call `compare_profiles` with these arguments.
+
+```json
+{
+  "before": "http://example.org/StructureDefinition/named-patient|1",
+  "after": "http://example.org/StructureDefinition/named-patient|2"
+}
+```
+
+A change from optional to required produces a `min-increased` finding at
+`Patient.name` with severity `breaking`. The two sides use their own base
+chains. Both must have the same URL and constrained type. The results cover
+the [rules supported by fhir-diff](https://github.com/octofhir/fhir-diff).
+Use `validate_resource` to test a concrete example against both versions.
+
+Profile and extension searches and comparisons take `limit` (default 20) and
+`offset` (default 0). The total and severity counts always cover the full result.
 
 ## Choose a build
 
