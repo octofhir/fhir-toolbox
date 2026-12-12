@@ -5,19 +5,18 @@
 //! Disable defaults for local packages only. Enable `mcp` to serve them over
 //! a transport of your choice, or `registry` to install packages by name.
 
+mod catalog;
 mod error;
 #[cfg(feature = "mcp")]
 pub mod mcp;
 mod packages;
 mod tools;
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use octofhir_fhirpath::{FhirPathEngine, evaluator::create_function_registry};
 use octofhir_fhirschema::{
-    FhirSchema, FhirSchemaModelProvider, FhirValidator, FhirVersion, InMemorySchemaProvider,
-    ModelFhirVersion, get_schemas,
+    FhirSchemaModelProvider, FhirValidator, FhirVersion, ModelFhirVersion, get_schemas,
 };
 
 pub use error::Error;
@@ -30,6 +29,7 @@ pub struct Toolbox {
     engine: Arc<FhirPathEngine>,
     validator: FhirValidator,
     model: Arc<FhirSchemaModelProvider>,
+    catalog: Arc<catalog::Catalog>,
 }
 
 /// What to load into a [`Toolbox`].
@@ -67,18 +67,8 @@ impl Builder {
             .await
             .map_err(|error| Error::Package(error.to_string()))??;
 
-        let mut schemas: HashMap<String, FhirSchema> = get_schemas(self.version).clone();
-        for definition in &definitions {
-            // By URL alone: a definition's name can be that of a core type, as
-            // `ParameterDefinition` is the name of an extension too.
-            if let Some(schema) = packages::schema_of(definition) {
-                schemas.insert(schema.url.clone(), schema);
-            }
-        }
-        let shared: HashMap<String, Arc<FhirSchema>> = schemas
-            .iter()
-            .map(|(name, schema)| (name.clone(), Arc::new(schema.clone())))
-            .collect();
+        let mut schemas = get_schemas(self.version).clone();
+        let catalog = Arc::new(catalog::Catalog::build(&mut schemas, &definitions));
         let model = Arc::new(FhirSchemaModelProvider::new(
             schemas,
             model_version(self.version),
@@ -88,15 +78,13 @@ impl Builder {
                 .await
                 .map_err(|error| Error::Engine(error.to_string()))?,
         );
-        let validator = FhirValidator::new_with_fhirpath(
-            Arc::new(InMemorySchemaProvider::from_map(shared)),
-            engine.clone(),
-        );
+        let validator = FhirValidator::new_with_fhirpath(catalog.clone(), engine.clone());
         Ok(Toolbox {
             definitions,
             packages,
             engine,
             validator,
+            catalog,
             model,
         })
     }

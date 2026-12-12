@@ -22,6 +22,19 @@ impl Definition {
         self.field("url")
     }
 
+    /// Business version of the StructureDefinition, independent of the package version.
+    pub fn version(&self) -> Option<&str> {
+        self.json["version"].as_str().filter(|v| !v.is_empty())
+    }
+
+    /// The canonical reference to pass back to the validation and inspection tools.
+    pub fn canonical(&self) -> String {
+        match self.version() {
+            Some(version) => format!("{}|{version}", self.url()),
+            None => self.url().to_owned(),
+        }
+    }
+
     pub fn name(&self) -> &str {
         self.field("name")
     }

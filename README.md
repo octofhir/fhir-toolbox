@@ -40,6 +40,25 @@ To use it from an MCP client, run it as a stdio server:
 `validate_resource` does not check code bindings: that takes a terminology server, and the toolbox
 stays offline.
 
+## Pick a profile without guessing
+
+From a checkout of `main`, pass the `canonical` returned by `find_profiles`
+to both `describe_profile` and `validate_resource`. The suffix is the version
+of the StructureDefinition. A package can have a different version.
+
+```json
+{
+  "profile": "http://example.org/StructureDefinition/named-patient|2",
+  "resource": {"resourceType": "Patient", "name": [{"family": "Doe"}]}
+}
+```
+
+The example assumes the named profile has been loaded. A unique short name
+works too. Ambiguous references, an unknown requested version, a wrong resource
+type or an unreadable profile or base produce a tool error. If the selected
+profile applies but the resource fails its rules, the result is `valid: false`
+with the issues. Omitting `profile` requests core validation.
+
 ## Choose a build
 
 The default build installs the stdio server and supports registry packages.

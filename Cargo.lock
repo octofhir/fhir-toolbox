@@ -635,6 +635,7 @@ dependencies = [
 name = "fhir-toolbox"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "clap",
  "fhir-diff",
  "octofhir-fhirpath",

@@ -24,6 +24,8 @@ fn limit(arguments: &Value) -> usize {
 fn summary(definition: &Definition) -> Value {
     json!({
         "url": definition.url(),
+        "version": definition.version(),
+        "canonical": definition.canonical(),
         "name": definition.name(),
         "title": definition.json["title"],
         "type": definition.kind(),
@@ -42,11 +44,27 @@ fn element(element: &Value) -> Value {
         "type",
         "mustSupport",
         "binding",
-        "fixedCode",
-        "patternCodeableConcept",
+        "maxLength",
+        "constraint",
+        "slicing",
+        "contentReference",
     ] {
         if !element[name].is_null() {
             described[name] = element[name].clone();
+        }
+    }
+    // Choice fields carry their FHIR type as a suffix, e.g. fixedBoolean.
+    if let Some(fields) = element.as_object() {
+        for (name, value) in fields {
+            if ["fixed", "pattern", "minValue", "maxValue"]
+                .iter()
+                .any(|prefix| {
+                    name.strip_prefix(prefix)
+                        .is_some_and(|suffix| suffix.starts_with(char::is_uppercase))
+                })
+            {
+                described[name] = value.clone();
+            }
         }
     }
     described
@@ -78,14 +96,14 @@ impl Toolbox {
             "description": "What a profile or extension changes: its differential, element by element.",
             "annotations": {"readOnlyHint": true},
             "inputSchema": {"type": "object", "required": ["profile"], "properties": {
-                "profile": text("The canonical URL or name"),
+                "profile": text("Canonical URL, URL|version or unique profile name"),
             }}}),
             json!({"name": "validate_resource", "title": "Validate a resource",
             "description": "Validate a resource against FHIR, and a profile when one is given. Code bindings are not checked: that needs a terminology server.",
             "annotations": {"readOnlyHint": true},
             "inputSchema": {"type": "object", "required": ["resource"], "properties": {
                 "resource": {"type": "object", "description": "The FHIR resource"},
-                "profile": text("The canonical URL of a profile"),
+                "profile": text("Canonical URL, URL|version or unique profile name"),
             }}}),
             json!({"name": "evaluate_fhirpath", "title": "Evaluate FHIRPath",
             "description": "Evaluate a FHIRPath expression, on a resource when one is given.",
@@ -156,18 +174,9 @@ impl Toolbox {
         json!({"total": found.len(), "extensions": described.collect::<Vec<_>>()})
     }
 
-    fn definition(&self, profile: &str) -> Option<&Definition> {
-        let canonical = profile.split('|').next().unwrap_or(profile);
-        self.definitions
-            .iter()
-            .find(|definition| definition.url() == canonical || definition.name() == canonical)
-    }
-
     fn describe_profile(&self, arguments: &Value) -> Result<Value, Error> {
         let profile = string(arguments, "profile")?;
-        let definition = self
-            .definition(profile)
-            .ok_or_else(|| Error::Failed(format!("{profile} is in no loaded package")))?;
+        let definition = self.definition(profile)?;
         let elements = definition.json["differential"]["element"]
             .as_array()
             .map_or(&[][..], Vec::as_slice);
@@ -184,14 +193,25 @@ impl Toolbox {
             .as_str()
             .ok_or_else(|| Error::InvalidArguments("resource has no resourceType".into()))?;
         let mut schemas = vec![kind.to_owned()];
-        if let Some(profile) = arguments["profile"].as_str() {
-            let canonical = profile.split('|').next().unwrap_or(profile);
-            if self.definition(canonical).is_none() {
-                return Err(Error::Failed(format!("{profile} is in no loaded package")));
-            }
-            schemas.push(canonical.to_owned());
+        let requested = arguments.get("profile").is_some();
+        if requested {
+            let definition = self.definition(string(arguments, "profile")?)?;
+            schemas.push(self.catalog.validation_key(definition, kind)?);
         }
         let result = self.validator.validate(resource, schemas).await;
+        if requested
+            && let Some(warning) = result.warnings.iter().find(|issue| {
+                issue.error_type
+                    == octofhir_fhirschema::FhirSchemaErrorCode::UnknownSchema.to_string()
+            })
+        {
+            return Err(Error::Failed(
+                warning
+                    .message
+                    .clone()
+                    .unwrap_or_else(|| "profile compilation failed".into()),
+            ));
+        }
         serde_json::to_value(&result).map_err(|error| Error::Failed(error.to_string()))
     }
 

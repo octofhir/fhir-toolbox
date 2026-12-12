@@ -244,3 +244,137 @@ async fn registry_specs_fail_explicitly_in_local_builds() {
     };
     assert!(error.to_string().contains("registry"), "{error}");
 }
+
+const PROFILE: &str = "http://example.org/StructureDefinition/named-patient";
+
+fn edit_profile(folder: &std::path::Path, update: impl FnOnce(&mut Value)) {
+    let path = folder.join("StructureDefinition-named-patient.json");
+    let mut value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    update(&mut value);
+    std::fs::write(path, value.to_string()).unwrap();
+}
+
+#[tokio::test]
+async fn validation_uses_the_same_exact_version_as_description_in_either_load_order() {
+    let (_first, first) = package();
+    let (_second, second) = package();
+    edit_profile(&first, |p| p["version"] = json!("1"));
+    std::fs::write(
+        second.join("package.json"),
+        json!({"name":"other.ig","version":"9.0"}).to_string(),
+    )
+    .unwrap();
+    edit_profile(&second, |p| {
+        p["version"] = json!("2");
+        p["differential"]["element"][1] = json!({
+            "id":"Patient.birthDate", "path":"Patient.birthDate", "min":1, "max":"1",
+            "minValueDate":"1900-01-01", "maxValueDate":"2030-01-01",
+            "constraint":[{"key":"example","severity":"error","human":"Birth date required","expression":"exists()"}]
+        });
+    });
+    for (a, b) in [(&first, &second), (&second, &first)] {
+        let toolbox = Toolbox::builder(FhirVersion::R4)
+            .package(a.to_str().unwrap())
+            .package(b.to_str().unwrap())
+            .build()
+            .await
+            .unwrap();
+        let named = json!({"resourceType":"Patient","name":[{"family":"Doe"}]});
+        let dated = json!({"resourceType":"Patient","birthDate":"1990-01-01"});
+        for (version, path, accepted, rejected) in [
+            ("1", "Patient.name", &named, &dated),
+            ("2", "Patient.birthDate", &dated, &named),
+        ] {
+            let key = format!("{PROFILE}|{version}");
+            let description = toolbox
+                .call("describe_profile", &json!({"profile":key}))
+                .await
+                .unwrap();
+            assert_eq!(description["elements"][1]["path"], path);
+            assert_eq!(description["canonical"], key);
+            assert_eq!(description["version"], version);
+            if version == "2" {
+                assert_eq!(description["elements"][1]["minValueDate"], "1900-01-01");
+                assert_eq!(
+                    description["elements"][1]["constraint"][0]["key"],
+                    "example"
+                );
+            }
+            for (input, valid) in [(accepted, true), (rejected, false)] {
+                let result = toolbox
+                    .call(
+                        "validate_resource",
+                        &json!({"profile":key,"resource":input}),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(result["valid"], valid, "{key}: {result}");
+            }
+        }
+        for profile in [
+            "NamedPatient",
+            PROFILE,
+            "NamedPatient|9.0",
+            "NamedPatient|",
+            "NamedPatient|1|2",
+            "",
+        ] {
+            let args = json!({"profile":profile,"resource":named});
+            for tool in ["describe_profile", "validate_resource"] {
+                assert!(
+                    toolbox.call(tool, &args).await.is_err(),
+                    "{tool} accepted {profile}"
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn short_names_resolve_to_canonical_schemas_and_wrong_inputs_fail_explicitly() {
+    let (_dir, folder) = package();
+    let toolbox = toolbox(&folder).await;
+    let plain = json!({"resourceType":"Patient","active":true});
+    let result = toolbox
+        .call(
+            "validate_resource",
+            &json!({"resource":plain,"profile":"NamedPatient"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result["valid"], false, "{result}");
+    for args in [
+        json!({"resource":plain,"profile":true}),
+        json!({"resource":plain,"profile":null}),
+        json!({"resource":plain,"profile":"NamedPatient|1.0.0"}),
+        json!({"resource":{"resourceType":"Observation"},"profile":"NamedPatient"}),
+    ] {
+        assert!(
+            toolbox.call("validate_resource", &args).await.is_err(),
+            "{args}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn invalid_or_missing_bases_cannot_yield_a_successful_validation() {
+    let (_dir, folder) = package();
+    for (field, value) in [
+        ("status", json!(42)),
+        ("baseDefinition", Value::Null),
+        (
+            "baseDefinition",
+            json!("http://example.org/StructureDefinition/missing"),
+        ),
+        ("baseDefinition", json!(PROFILE)),
+    ] {
+        edit_profile(&folder, |p| {
+            p["status"] = json!("active");
+            p[field] = value;
+        });
+        let toolbox = toolbox(&folder).await;
+        let args = json!({"resource":{"resourceType":"Patient","name":[{"family":"Doe"}]},"profile":PROFILE});
+        toolbox.call("describe_profile", &args).await.unwrap();
+        assert!(toolbox.call("validate_resource", &args).await.is_err());
+    }
+}

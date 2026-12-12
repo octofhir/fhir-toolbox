@@ -25,6 +25,7 @@ cli = ["mcp", "dep:clap", "rmcp/transport-io", "tokio/macros", "tokio/rt-multi-t
 registry = ["fhir-diff/registry"]
 
 [dependencies]
+async-trait = "0.1"
 fhir-diff = { version = "0.1.2", default-features = false }
 octofhir-fhirpath = { version = "0.5.9", default-features = false }
 octofhir-fhirschema = { version = "0.3.41", default-features = false }
