@@ -31,7 +31,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        mode: [library, mcp, cli]
+        mode: [library, mcp, cli, units]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -47,6 +47,9 @@ jobs:
             flags+=(--features "$MODE")
           else
             forbidden="$forbidden|rmcp|clap"
+          fi
+          if [[ "$MODE" == units ]]; then
+            forbidden="$forbidden|rmcp|clap|fuzzy-matcher"
           fi
           if [[ "$MODE" == mcp ]]; then
             forbidden="$forbidden|clap"

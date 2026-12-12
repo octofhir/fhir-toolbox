@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Inspect UCUM expressions and convert FHIR quantities with the optional
+  `units` feature, enabled by default.
 - Add `list_packages`, semantic `compare_profiles` and paging of search and
   comparison results.
 - Select profiles by unique name, URL or exact `URL|version`. Find and describe

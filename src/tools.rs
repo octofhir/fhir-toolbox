@@ -86,7 +86,7 @@ impl Toolbox {
             "type": text("The resource type a profile constrains"),
             "limit": limit, "offset": offset,
         }});
-        vec![
+        let tools = vec![
             json!({"name": "list_packages", "title": "List loaded packages",
                 "description": "Get the active FHIR release, loaded package IDs and counts of profiles and extensions.",
                 "annotations": {"readOnlyHint": true},
@@ -139,12 +139,19 @@ impl Toolbox {
                 "resources": {"type": "array", "items": {"type": "object"},
                     "description": "The resources to run it over"},
             }}}),
-        ]
+        ];
+        #[cfg(feature = "units")]
+        let tools = tools.into_iter().chain(crate::units::tools()).collect();
+        tools
     }
 
     /// Run a tool.
     pub async fn call(&self, name: &str, arguments: &Value) -> Result<Value, Error> {
         match name {
+            #[cfg(feature = "units")]
+            "inspect_unit" => crate::units::inspect(arguments),
+            #[cfg(feature = "units")]
+            "convert_quantity" => crate::units::convert(arguments),
             "list_packages" => Ok(json!({
                 "fhir": self.version.as_str(), "packages": self.packages,
                 "profiles": self.definitions.iter().filter(|d| d.is_profile()).count(),

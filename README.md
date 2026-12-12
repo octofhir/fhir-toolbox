@@ -28,6 +28,9 @@ To use it from an MCP client, run it as a stdio server:
 
 ## Tools
 
+This table describes `main`. To run the current checkout with all tools, use
+`cargo install --locked --path .`. The 0.1.0 release has the original six tools.
+
 | Tool | What it does |
 |---|---|
 | `list_packages` | Active FHIR release, loaded packages and profile and extension counts |
@@ -38,6 +41,8 @@ To use it from an MCP client, run it as a stdio server:
 | `validate_resource` | Validation against FHIR, and a profile when given |
 | `evaluate_fhirpath` | A FHIRPath expression, on a resource when given |
 | `run_view` | A SQL on FHIR ViewDefinition over resources, as rows |
+| `inspect_unit` | UCUM syntax, dimension and compatibility with another unit |
+| `convert_quantity` | Convert the measurement and comparator of a FHIR Quantity |
 
 `validate_resource` does not check code bindings: that takes a terminology server, and the toolbox
 stays offline.
@@ -83,20 +88,40 @@ Use `validate_resource` to test a concrete example against both versions.
 Profile and extension searches and comparisons take `limit` (default 20) and
 `offset` (default 0). The total and severity counts always cover the full result.
 
+## Work with units
+
+The `units` feature adds two offline tools backed by
+[octofhir-ucum](https://github.com/octofhir/ucum-rs). Call `inspect_unit` with
+`{"code":"km/h","compareTo":"m/s"}` to check compatibility. For `convert_quantity`
+pass a coded measurement and the desired UCUM code.
+
+```json
+{
+  "quantity": {"value": 500, "system": "http://unitsofmeasure.org", "code": "mg"},
+  "to": "g"
+}
+```
+
+The result contains `quantity.value` of 0.5 and `quantity.code` of `g`.
+Conversion uses the case-sensitive code and a numeric value. The returned
+measurement includes the comparator when present. It omits any unrelated
+metadata or extensions. An incorrect system or incompatible conversion is
+a tool error.
+
 ## Choose a build
 
-The default build installs the stdio server and supports registry packages.
+The default build includes the stdio server, registry access and unit tools.
 For local packages only, build from this checkout with the features you need.
 
 | Application | Features with defaults disabled | How to use it |
 | --- | --- | --- |
 | Rust service | None | Call `Toolbox::call` and pass package folders |
 | Existing MCP host | `mcp` | Wrap the toolbox in `mcp::Server` and supply a transport |
-| Offline stdio process | `cli` | Run `fhir-toolbox -p ./my-package` |
+| Offline stdio process | `cli,units` | Run `fhir-toolbox -p ./my-package` |
 | Service that installs packages | `registry` | Pass a package name and version to the builder |
 
 ```sh
-cargo install --locked --path . --no-default-features --features cli
+cargo install --locked --path . --no-default-features --features cli,units
 fhir-toolbox --fhir r4 --package ./my-package
 ```
 

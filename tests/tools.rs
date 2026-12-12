@@ -217,7 +217,11 @@ async fn the_protocol_lists_and_calls_tools() {
 
     let listed = ask(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).await;
     let tools = listed["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 8, "{listed}");
+    assert_eq!(
+        tools.len(),
+        if cfg!(feature = "units") { 10 } else { 8 },
+        "{listed}"
+    );
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
 
     let call = |id: i64, name: &str, arguments: Value| {
@@ -228,6 +232,16 @@ async fn the_protocol_lists_and_calls_tools() {
     assert_eq!(done["result"]["structuredContent"]["result"], json!([2]));
     let failed = ask(call(4, "evaluate_fhirpath", json!({"expression": "1 +"}))).await;
     assert_eq!(failed["result"]["isError"], true);
+    #[cfg(feature = "units")]
+    {
+        let measured = ask(call(
+            6,
+            "inspect_unit",
+            json!({"code":"kg","compareTo":"g"}),
+        ))
+        .await;
+        assert_eq!(measured["result"]["structuredContent"]["compatible"], true);
+    }
     let unknown = ask(call(5, "nothing", json!({}))).await;
     assert_eq!(unknown["error"]["code"], -32602);
 }
@@ -467,4 +481,66 @@ async fn compare_follows_each_versions_own_base_and_pages_results() {
             .await
             .is_err()
     );
+}
+
+#[cfg(feature = "units")]
+#[tokio::test]
+async fn ucum_codes_are_case_sensitive_and_conversion_preserves_bounds() {
+    let toolbox = Toolbox::builder(FhirVersion::R4).build().await.unwrap();
+    let speed = toolbox
+        .call("inspect_unit", &json!({"code":"km/h","compareTo":"m/s"}))
+        .await
+        .unwrap();
+    assert_eq!(speed["dimension"], "L.T-1");
+    assert_eq!(speed["compatible"], true);
+    let bad = toolbox
+        .call("inspect_unit", &json!({"code":"invalid_unit"}))
+        .await
+        .unwrap();
+    assert_eq!(bad["valid"], false);
+    let wrong = toolbox
+        .call("inspect_unit", &json!({"code":"mg","compareTo":"mg/L"}))
+        .await
+        .unwrap();
+    assert_eq!(wrong["compatible"], false);
+    let system = "http://unitsofmeasure.org";
+    let mut args =
+        json!({"quantity":{"value":500,"unit":"display","code":"mg","system":system},"to":"g"});
+    let converted = toolbox.call("convert_quantity", &args).await.unwrap();
+    assert_eq!(
+        converted,
+        json!({"quantity":{"value":0.5,"code":"g","unit":"g","system":system}})
+    );
+    args["to"] = json!("s");
+    assert!(toolbox.call("convert_quantity", &args).await.is_err());
+    args = json!({"quantity":{"value":7.0,"code":"[pH]","comparator":"<=","system":system},"to":"mol/L"});
+    let bound = toolbox.call("convert_quantity", &args).await.unwrap();
+    assert_eq!(bound["quantity"]["comparator"], ">=");
+    assert!((bound["quantity"]["value"].as_f64().unwrap() - 1e-7).abs() < 1e-15);
+    for (key, bad) in [
+        ("comparator", json!("≈")),
+        ("system", json!("wrong")),
+        ("code", json!("")),
+        ("value", json!("500")),
+    ] {
+        let mut invalid = args.clone();
+        invalid["quantity"][key] = bad;
+        assert!(
+            toolbox.call("convert_quantity", &invalid).await.is_err(),
+            "{key}"
+        );
+    }
+}
+
+#[cfg(not(feature = "units"))]
+#[tokio::test]
+async fn unit_tools_are_omitted_when_disabled() {
+    let toolbox = Toolbox::builder(FhirVersion::R4).build().await.unwrap();
+    for name in ["inspect_unit", "convert_quantity"] {
+        assert!(!toolbox.tools().iter().any(|t| t["name"] == name));
+        assert!(matches!(
+            toolbox.call(name, &json!({})).await,
+            Err(fhir_toolbox::Error::UnknownTool(_))
+        ));
+    }
 }

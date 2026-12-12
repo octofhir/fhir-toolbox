@@ -641,6 +641,7 @@ dependencies = [
  "octofhir-fhirpath",
  "octofhir-fhirschema",
  "octofhir-sof",
+ "octofhir-ucum",
  "rmcp",
  "serde_json",
  "tempfile",
@@ -1492,9 +1493,9 @@ dependencies = [
 
 [[package]]
 name = "octofhir-ucum"
-version = "0.9.3"
+version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d78334a1da0ac53c35b3d833588c52adf8f8ff16e25dff734a2c476db93280c1"
+checksum = "5d1241d6e522b57a8db2684f768a128994d1565f91a5ab3317e0768a0668e97a"
 dependencies = [
  "hashbrown 0.17.1",
  "libm",
@@ -1502,6 +1503,7 @@ dependencies = [
  "rust_decimal",
  "serde",
  "spin",
+ "thiserror",
 ]
 
 [[package]]

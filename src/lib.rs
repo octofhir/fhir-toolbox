@@ -12,6 +12,8 @@ mod error;
 pub mod mcp;
 mod packages;
 mod tools;
+#[cfg(feature = "units")]
+mod units;
 
 use std::sync::Arc;
 
