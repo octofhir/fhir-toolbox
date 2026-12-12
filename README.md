@@ -40,6 +40,27 @@ To use it from an MCP client, run it as a stdio server:
 `validate_resource` does not check code bindings: that takes a terminology server, and the toolbox
 stays offline.
 
+## Choose a build
+
+The default build installs the stdio server and supports registry packages.
+For local packages only, build from this checkout with the features you need.
+
+| Application | Features with defaults disabled | How to use it |
+| --- | --- | --- |
+| Rust service | None | Call `Toolbox::call` and pass package folders |
+| Existing MCP host | `mcp` | Wrap the toolbox in `mcp::Server` and supply a transport |
+| Offline stdio process | `cli` | Run `fhir-toolbox -p ./my-package` |
+| Service that installs packages | `registry` | Pass a package name and version to the builder |
+
+```sh
+cargo install --locked --path . --no-default-features --features cli
+fhir-toolbox --fhir r4 --package ./my-package
+```
+
+Without `registry`, a `name@version` request returns an error before any network
+access. The local library build omits the registry client, SQLite, MCP and the
+argument parser. It still uses a Tokio runtime for asynchronous work.
+
 ## As a library
 
 [`Toolbox`](https://docs.rs/fhir-toolbox) depends on no transport, so a FHIR server can offer the same

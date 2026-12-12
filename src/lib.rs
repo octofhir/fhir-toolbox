@@ -1,11 +1,12 @@
 //! FHIR tools for agents, offline.
 //!
 //! A [`Toolbox`] holds the FHIR packages it was given. [`Toolbox::tools`] says what it can do, as
-//! the tool definitions of the Model Context Protocol, and [`Toolbox::call`] does it. Nothing
-//! but [`mcp::Server`] depends on a transport, so a FHIR server can offer the same tools next to
-//! its own.
+//! the tool definitions of the Model Context Protocol, and [`Toolbox::call`] does it.
+//! Disable defaults for local packages only. Enable `mcp` to serve them over
+//! a transport of your choice, or `registry` to install packages by name.
 
 mod error;
+#[cfg(feature = "mcp")]
 pub mod mcp;
 mod packages;
 mod tools;
@@ -53,7 +54,7 @@ impl Toolbox {
 }
 
 impl Builder {
-    /// Load a package: `name@version`, installed from the registry when missing, or a folder.
+    /// Load a package from a folder or, with `registry`, by `name@version`.
     pub fn package(mut self, spec: impl Into<String>) -> Self {
         self.packages.push(spec.into());
         self

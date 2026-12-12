@@ -25,3 +25,35 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --locked
+
+  embedded:
+    name: Local packages (${{ matrix.mode }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        mode: [library, mcp, cli]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Check the normal dependency graph and test the selected mode
+        env:
+          MODE: ${{ matrix.mode }}
+        shell: bash
+        run: |
+          flags=(--locked --no-default-features)
+          forbidden='octofhir-canonical-manager|libsqlite3-sys|reqwest'
+          if [[ "$MODE" != library ]]; then
+            flags+=(--features "$MODE")
+          else
+            forbidden="$forbidden|rmcp|clap"
+          fi
+          if [[ "$MODE" == mcp ]]; then
+            forbidden="$forbidden|clap"
+          fi
+          cargo tree "${flags[@]}" --edges normal --prefix none > deps.txt
+          if grep -E "^($forbidden) v" deps.txt; then
+            echo 'Unexpected dependency in a local-only build'
+            exit 1
+          fi
+          cargo test "${flags[@]}"

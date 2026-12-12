@@ -3,10 +3,13 @@
 use std::path::PathBuf;
 
 use fhir_toolbox::Toolbox;
+#[cfg(feature = "mcp")]
 use fhir_toolbox::mcp::Server;
 use octofhir_fhirschema::FhirVersion;
+#[cfg(feature = "mcp")]
 use rmcp::ServiceExt;
 use serde_json::{Value, json};
+#[cfg(feature = "mcp")]
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 fn package() -> (tempfile::TempDir, PathBuf) {
@@ -179,6 +182,7 @@ async fn fhirpath_and_views_run_on_resources() {
     assert_eq!(rows["rows"], json!([{"id": "p", "family": "Doe"}]));
 }
 
+#[cfg(feature = "mcp")]
 #[tokio::test]
 async fn the_protocol_lists_and_calls_tools() {
     let (_directory, folder) = package();
@@ -226,4 +230,17 @@ async fn the_protocol_lists_and_calls_tools() {
     assert_eq!(failed["result"]["isError"], true);
     let unknown = ask(call(5, "nothing", json!({}))).await;
     assert_eq!(unknown["error"]["code"], -32602);
+}
+
+#[cfg(not(feature = "registry"))]
+#[tokio::test]
+async fn registry_specs_fail_explicitly_in_local_builds() {
+    let result = Toolbox::builder(FhirVersion::R4)
+        .package("example.ig@1.0.0")
+        .build()
+        .await;
+    let Err(error) = result else {
+        panic!("registry request unexpectedly succeeded")
+    };
+    assert!(error.to_string().contains("registry"), "{error}");
 }
