@@ -38,11 +38,24 @@ This table describes `main`. To run the current checkout with all tools, use
 | `find_extensions` | Extensions, by words and by where they may be used |
 | `describe_profile` | The differential of a profile or extension, element by element |
 | `compare_profiles` | Breaking changes, warnings and relaxations between versions, including inherited rules |
+| `validate_many` | Check 1–100 independent resources in order, optionally against a shared profile |
 | `validate_resource` | Validation against FHIR, and a profile when given |
 | `evaluate_fhirpath` | A FHIRPath expression, on a resource when given |
 | `run_view` | A SQL on FHIR ViewDefinition over resources, as rows |
 | `inspect_unit` | UCUM syntax, dimension and compatibility with another unit |
 | `convert_quantity` | Convert the measurement and comparator of a FHIR Quantity |
+
+For example, call `validate_many` with the following arguments to check two resources offline.
+
+```json
+{"resources":[{"resourceType":"Patient"},{"resourceType":"Patient","activ":true}]}
+```
+
+Each entry in `results` carries a zero-based `index` and the same fields as a
+single check. `valid` and `invalid` count completed checks. `failed` counts
+rows that could not be checked, such as a missing resource type. These rows
+include an `error`. A missing or ambiguous shared profile fails the entire call.
+Use a Bundle for cross-entry references. The validator treats batch rows independently.
 
 `validate_resource` does not check code bindings: that takes a terminology server, and the toolbox
 stays offline.

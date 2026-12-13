@@ -219,7 +219,7 @@ async fn the_protocol_lists_and_calls_tools() {
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert_eq!(
         tools.len(),
-        if cfg!(feature = "units") { 10 } else { 8 },
+        if cfg!(feature = "units") { 11 } else { 9 },
         "{listed}"
     );
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
@@ -543,4 +543,59 @@ async fn unit_tools_are_omitted_when_disabled() {
             Err(fhir_toolbox::Error::UnknownTool(_))
         ));
     }
+}
+
+#[tokio::test]
+async fn batch_preserves_order_and_distinguishes_failed_checks_from_invalid_resources() {
+    let (_directory, folder) = package();
+    let toolbox = toolbox(&folder).await;
+    let resources = json!([
+        {"resourceType":"Patient"},
+        {"resourceType":"Organization"},
+        {},
+        {"resourceType":"Patient","name":[{"family":"Doe"}]}
+    ]);
+    let out = toolbox
+        .call(
+            "validate_many",
+            &json!({"resources":resources,"profile":"NamedPatient"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out["valid"], 1, "{out}");
+    assert_eq!(out["invalid"], 1);
+    assert_eq!(out["failed"], 2);
+    assert_eq!(out["total"], 4);
+    for (index, input) in resources.as_array().unwrap().iter().enumerate() {
+        let mut row = out["results"][index].clone();
+        assert_eq!(
+            row.as_object_mut().unwrap().remove("index"),
+            Some(json!(index))
+        );
+        match toolbox
+            .call(
+                "validate_resource",
+                &json!({"resource":input,"profile":"NamedPatient"}),
+            )
+            .await
+        {
+            Ok(single) => assert_eq!(row, single),
+            Err(e) => assert_eq!(row["error"], e.to_string()),
+        }
+    }
+    for args in [
+        json!({"resources":[]}),
+        json!({"resources":vec![json!({});101]}),
+        json!({"resources":resources,"profile":"Missing"}),
+    ] {
+        assert!(toolbox.call("validate_many", &args).await.is_err());
+    }
+    let out = toolbox
+        .call(
+            "validate_many",
+            &json!({"resources":[{"resourceType":"Patient"},{"resourceType":"Organization","name":"Example"}]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out["valid"], 2, "{out}");
 }

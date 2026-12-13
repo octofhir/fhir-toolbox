@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use crate::packages::Definition;
 use crate::{Error, Toolbox};
 
+const MAX_BATCH: usize = 100;
 const DEFAULT_LIMIT: usize = 20;
 
 fn string<'a>(arguments: &'a Value, name: &str) -> Result<&'a str, Error> {
@@ -124,6 +125,13 @@ impl Toolbox {
                 "resource": {"type": "object", "description": "The FHIR resource"},
                 "profile": text("Canonical URL, URL|version or unique profile name"),
             }}}),
+            json!({"name": "validate_many", "title": "Validate a batch of resources",
+            "description": "Validate up to 100 independent resources in order, optionally against one shared profile. Returns indexed results. Terminology bindings are not checked.",
+            "annotations": {"readOnlyHint": true},
+            "inputSchema": {"type":"object","required":["resources"],"properties":{
+                "resources":{"type":"array","items":{"type":"object"},"minItems":1,"maxItems":MAX_BATCH},
+                "profile":text("Canonical URL, URL|version or unique profile name"),
+            }}}),
             json!({"name": "evaluate_fhirpath", "title": "Evaluate FHIRPath",
             "description": "Evaluate a FHIRPath expression, on a resource when one is given.",
             "annotations": {"readOnlyHint": true},
@@ -169,6 +177,7 @@ impl Toolbox {
                 )
             }
             "describe_profile" => self.describe_profile(arguments),
+            "validate_many" => self.validate_many(arguments).await,
             "validate_resource" => self.validate_resource(arguments).await,
             "evaluate_fhirpath" => self.evaluate_fhirpath(arguments).await,
             "run_view" => self.run_view(arguments).await,
@@ -230,23 +239,64 @@ impl Toolbox {
     }
 
     async fn validate_resource(&self, arguments: &Value) -> Result<Value, Error> {
-        let resource = &arguments["resource"];
+        self.validate_one(&arguments["resource"], self.requested_profile(arguments)?)
+            .await
+    }
+
+    fn requested_profile(&self, arguments: &Value) -> Result<Option<&Definition>, Error> {
+        arguments
+            .get("profile")
+            .map(|_| self.definition(string(arguments, "profile")?))
+            .transpose()
+    }
+
+    async fn validate_many(&self, arguments: &Value) -> Result<Value, Error> {
+        let resources = arguments["resources"]
+            .as_array()
+            .filter(|rows| (1..=MAX_BATCH).contains(&rows.len()))
+            .ok_or_else(|| {
+                Error::InvalidArguments(format!("resources must contain 1 to {MAX_BATCH} items"))
+            })?;
+        let profile = self.requested_profile(arguments)?;
+        let mut results = Vec::with_capacity(resources.len());
+        let mut valid = 0usize;
+        let mut failed = 0usize;
+        for (index, resource) in resources.iter().enumerate() {
+            let mut row = match self.validate_one(resource, profile).await {
+                Ok(row) => {
+                    valid += usize::from(row["valid"] == true);
+                    row
+                }
+                Err(error) => {
+                    failed += 1;
+                    json!({"error":error.to_string()})
+                }
+            };
+            row["index"] = index.into();
+            results.push(row);
+        }
+        let mut output = json!({"total":results.len(),"valid":valid,"invalid":results.len()-valid-failed,"failed":failed});
+        output["results"] = Value::Array(results);
+        Ok(output)
+    }
+
+    async fn validate_one(
+        &self,
+        resource: &Value,
+        profile: Option<&Definition>,
+    ) -> Result<Value, Error> {
         let kind = resource["resourceType"]
             .as_str()
+            .filter(|kind| !kind.trim().is_empty())
             .ok_or_else(|| Error::InvalidArguments("resource has no resourceType".into()))?;
         let mut schemas = vec![kind.to_owned()];
-        let requested = arguments.get("profile").is_some();
-        if requested {
-            let definition = self.definition(string(arguments, "profile")?)?;
+        if let Some(definition) = profile {
             schemas.push(self.catalog.validation_key(definition, kind)?);
         }
         let result = self.validator.validate(resource, schemas).await;
-        if requested
-            && let Some(warning) = result.warnings.iter().find(|issue| {
-                issue.error_type
-                    == octofhir_fhirschema::FhirSchemaErrorCode::UnknownSchema.to_string()
-            })
-        {
+        if let Some(warning) = result.warnings.iter().find(|issue| {
+            issue.error_type == octofhir_fhirschema::FhirSchemaErrorCode::UnknownSchema.to_string()
+        }) {
             return Err(Error::Failed(
                 warning
                     .message
