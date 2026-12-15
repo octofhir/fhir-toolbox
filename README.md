@@ -11,7 +11,20 @@
 
 ## Command line
 
-The [OctoFHIR CLI](cli/README.md) provides local validation, FHIRPath, package management, UCUM, comparison, MCP and an HTTP client. The CLI lives in its own Cargo package under `cli/`. To try it from a checkout, run `cargo run --locked --manifest-path cli/Cargo.toml -- doctor`.
+Install the [OctoFHIR CLI](cli/README.md) with Homebrew on macOS or Linux.
+The native executable includes the validation, FHIRPath, FHIR Shorthand,
+package, comparison and UCUM libraries. It can also connect to an existing server.
+
+```sh
+brew install octofhir/tap/octofhir
+octofhir doctor
+printf '%s\n' '{"resourceType":"Patient","active":true}' | octofhir --offline validate -
+```
+
+[Native downloads and checksums](https://github.com/octofhir/fhir-toolbox/releases/tag/cli-v0.1.0)
+are available for Windows, macOS and Linux. See the [installation guide](cli/README.md)
+for npx, Docker and GitHub Actions. Try the [US Core upgrade example](cli/examples/us-core/README.md)
+to compare how two versions of an implementation guide validate synthetic patients.
 
 The `fhir-toolbox` binary continues to speak MCP on stdio. Existing clients can keep their commands or switch to `octofhir mcp`.
 
