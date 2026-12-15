@@ -39,7 +39,7 @@ pub struct Toolbox {
 /// What to load into a [`Toolbox`].
 pub struct Builder {
     version: FhirVersion,
-    packages: Vec<String>,
+    packages: Vec<packages::Source>,
 }
 
 impl Toolbox {
@@ -60,14 +60,25 @@ impl Toolbox {
 impl Builder {
     /// Load a package from a folder or, with `registry`, by `name@version`.
     pub fn package(mut self, spec: impl Into<String>) -> Self {
-        self.packages.push(spec.into());
+        self.packages.push(packages::Source::Spec(spec.into()));
+        self
+    }
+
+    /// Add a package and its dependencies supplied by the host.
+    ///
+    /// The toolbox uses the provided definitions directly, without reading
+    /// files or contacting a registry. Supply all non-core bases in `loaded`.
+    /// Inputs are processed in builder order, each root before its dependencies.
+    /// The first occurrence of a given `name@version` wins.
+    pub fn loaded_package(mut self, loaded: fhir_diff::Loaded) -> Self {
+        self.packages.push(packages::Source::Loaded(loaded));
         self
     }
 
     /// Read the packages and prepare the validator and the FHIRPath engine.
     pub async fn build(self) -> Result<Toolbox, Error> {
-        let specs = self.packages;
-        let (definitions, packages) = tokio::task::spawn_blocking(move || packages::load(&specs))
+        let sources = self.packages;
+        let (definitions, packages) = tokio::task::spawn_blocking(move || packages::load(sources))
             .await
             .map_err(|error| Error::Package(error.to_string()))??;
 

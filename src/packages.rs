@@ -1,6 +1,6 @@
 //! The StructureDefinitions of the packages a toolbox holds.
 
-use fhir_diff::package::{self, Package};
+use fhir_diff::package::{self, Loaded};
 use octofhir_fhirschema::{FhirSchema, StructureDefinition, translate};
 use serde_json::Value;
 
@@ -73,27 +73,26 @@ impl Definition {
     }
 }
 
-fn definitions(package: &Package) -> impl Iterator<Item = Definition> {
-    let id = package.id();
-    package
-        .definitions
-        .iter()
-        .map(move |definition| Definition {
-            package: id.clone(),
-            json: definition.json.clone(),
-        })
+pub(crate) enum Source {
+    Spec(String),
+    Loaded(Loaded),
 }
 
-/// The definitions of `specs` and of the packages they depend on, and what was loaded.
-pub(crate) fn load(specs: &[String]) -> Result<(Vec<Definition>, Vec<String>), Error> {
+pub(crate) fn load(sources: Vec<Source>) -> Result<(Vec<Definition>, Vec<String>), Error> {
     let mut found = Vec::new();
     let mut loaded = Vec::new();
-    for spec in specs {
-        let package = package::load(spec).map_err(Error::Package)?;
-        for one in std::iter::once(&package.package).chain(&package.dependencies) {
+    for source in sources {
+        let package = match source {
+            Source::Spec(spec) => package::load(&spec).map_err(Error::Package)?,
+            Source::Loaded(package) => package,
+        };
+        for one in std::iter::once(package.package).chain(package.dependencies) {
             let id = one.id();
             if !loaded.contains(&id) {
-                found.extend(definitions(one));
+                found.extend(one.definitions.into_iter().map(|definition| Definition {
+                    package: id.clone(),
+                    json: definition.json,
+                }));
                 loaded.push(id);
             }
         }

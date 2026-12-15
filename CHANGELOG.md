@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1
+
+- Add `Builder::loaded_package` for services that already hold FHIR packages
+  and their dependencies. The builder takes ownership of `fhir_diff::Loaded`
+  and moves the definitions into the toolbox. This works with defaults
+  disabled and preserves package order and first-copy deduplication across
+  in-memory and folder inputs.
+
 ## 0.2.0
 
 ### Migrating from 0.1

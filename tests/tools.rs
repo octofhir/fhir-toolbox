@@ -599,3 +599,100 @@ async fn batch_preserves_order_and_distinguishes_failed_checks_from_invalid_reso
         .unwrap();
     assert_eq!(out["valid"], 2, "{out}");
 }
+
+#[tokio::test]
+async fn host_packages_supply_bases_without_files_or_registry_access() {
+    let profile = |name: &str, base: &str, elements: Value| fhir_diff::Definition {
+        file: format!("StructureDefinition-{name}.json"),
+        json: json!({
+            "resourceType": "StructureDefinition",
+            "url": format!("http://example.org/StructureDefinition/{name}"),
+            "name": name, "status": "active", "type": "Patient", "kind": "resource",
+            "derivation": "constraint", "baseDefinition": base,
+            "differential": {"element": elements}
+        }),
+    };
+    let base = fhir_diff::Package {
+        name: "example.base".into(),
+        version: "1".into(),
+        definitions: vec![profile(
+            "BasePatient",
+            "http://hl7.org/fhir/StructureDefinition/Patient",
+            json!([
+                {"id":"Patient","path":"Patient"},
+                {"id":"Patient.name","path":"Patient.name","min":1}
+            ]),
+        )],
+        ..Default::default()
+    };
+    let root = fhir_diff::Package {
+        name: "example.ig".into(),
+        version: "2".into(),
+        definitions: vec![profile(
+            "DerivedPatient",
+            "http://example.org/StructureDefinition/BasePatient",
+            json!([
+                {"id":"Patient","path":"Patient"}
+            ]),
+        )],
+        ..Default::default()
+    };
+    let toolbox = Toolbox::builder(FhirVersion::R4)
+        .loaded_package(fhir_diff::Loaded {
+            package: root,
+            dependencies: vec![base.clone(), base],
+        })
+        .build()
+        .await
+        .unwrap();
+    assert_eq!(toolbox.packages(), ["example.ig@2", "example.base@1"]);
+    for (resource, valid) in [
+        (json!({"resourceType":"Patient"}), false),
+        (
+            json!({"resourceType":"Patient","name":[{"family":"Doe"}]}),
+            true,
+        ),
+    ] {
+        let result = toolbox
+            .call(
+                "validate_resource",
+                &json!({"profile":"DerivedPatient","resource":resource}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["valid"], valid, "{result}");
+    }
+}
+
+#[tokio::test]
+async fn mixed_package_sources_keep_the_first_copy_of_each_version() {
+    let (_dir, folder) = package();
+    let folder = folder.to_str().unwrap();
+    let mut supplied = fhir_diff::load(folder).unwrap();
+    supplied
+        .package
+        .definitions
+        .retain(|d| d.json["type"] == "Patient");
+    supplied.package.definitions[0].json["name"] = json!("HostPatient");
+    let mut next = supplied.package.clone();
+    next.version = "2.0.0".into();
+    next.definitions.clear();
+    supplied.dependencies.push(next);
+    let builder = || Toolbox::builder(FhirVersion::R4);
+    for (input, name) in [
+        (
+            builder().loaded_package(supplied.clone()).package(folder),
+            "HostPatient",
+        ),
+        (
+            builder().package(folder).loaded_package(supplied),
+            "NamedPatient",
+        ),
+    ] {
+        let toolbox = input.build().await.unwrap();
+        assert_eq!(toolbox.packages(), ["example.ig@1.0.0", "example.ig@2.0.0"]);
+        let found = toolbox.call("find_profiles", &json!({})).await.unwrap();
+        assert_eq!(found["total"], 1);
+        assert_eq!(found["profiles"][0]["name"], name);
+    }
+}

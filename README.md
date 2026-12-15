@@ -28,8 +28,8 @@ To use it from an MCP client, run it as a stdio server:
 
 ## Tools
 
-Version 0.2.0 provides eleven tools in the default build. Install the stdio
-server with `cargo install --locked fhir-toolbox --version 0.2.0`. Existing MCP
+Version 0.2.1 provides eleven tools in the default build. Install the stdio
+server with `cargo install --locked fhir-toolbox --version 0.2.1`. Existing MCP
 clients can keep the same executable name and arguments. See the
 [upgrade notes](CHANGELOG.md#020) for library and profile selection changes.
 
@@ -173,6 +173,30 @@ let found = toolbox
 # Ok(())
 # }
 ```
+
+### Use packages held by the host
+
+A service with an existing package store can pass a `fhir_diff::Loaded`
+directly. Use `fhir-toolbox` 0.2.1 or later and `fhir-diff` 0.2 with default
+features disabled on both. Include each package's non-core base definitions
+in its dependencies. The toolbox consumes these values in memory without
+writing package files or fetching missing dependencies.
+
+```rust
+use fhir_toolbox::Toolbox;
+use octofhir_fhirschema::FhirVersion;
+
+async fn from_store(loaded: fhir_diff::Loaded) -> Result<Toolbox, fhir_toolbox::Error> {
+    Toolbox::builder(FhirVersion::R4)
+        .loaded_package(loaded)
+        .build()
+        .await
+}
+```
+
+You can mix `loaded_package` and `package` calls. The builder processes
+each root followed by its dependencies in call order. The first copy of
+each `name@version` wins. Other versions of the same package remain available.
 
 ## License
 
