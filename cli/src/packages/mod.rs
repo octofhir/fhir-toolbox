@@ -63,7 +63,7 @@ fn split_spec(spec: &str) -> Result<(&str, &str)> {
 /// Walk the selected guide first, ignoring terminology and built-in core bases.
 #[cfg(any(feature = "local", feature = "diff", feature = "mcp"))]
 pub async fn installed_package(spec: &str) -> Result<fhir_diff::Loaded> {
-    use fhir_diff::package::{holds_no_profiles, is_core, read_folder};
+    use fhir_diff::package::{holds_no_profiles, is_core};
     use std::collections::{HashMap, HashSet, VecDeque};
 
     let (name, version) = split_spec(spec)?;
@@ -76,7 +76,10 @@ pub async fn installed_package(spec: &str) -> Result<fhir_diff::Loaded> {
         .into_iter()
         .map(|pin| (format!("{}@{}", pin.name, pin.version), pin))
         .collect();
-    let mut dirs = Vec::new();
+    let store = manager
+        .sqlite_storage_handle()
+        .context("Missing package store")?;
+    let mut loaded = Vec::new();
     let mut queue = VecDeque::from([spec.to_owned()]);
     let mut seen = HashSet::new();
     while let Some(id) = queue.pop_front() {
@@ -86,43 +89,54 @@ pub async fn installed_package(spec: &str) -> Result<fhir_diff::Loaded> {
         let pin = pins
             .remove(&id)
             .with_context(|| format!("Missing installed package {id}"))?;
-        let dir = manager.package_dir(&pin.name, &pin.version).await?;
+        let mut package = fhir_diff::Package {
+            name: pin.name,
+            version: pin.version,
+            fhir_versions: pin.fhir_version.into_iter().collect(),
+            ..Default::default()
+        };
         for dep in &pin.dependencies {
-            let (name, _) = split_spec(dep)?;
-            if !is_core(name) && !holds_no_profiles(name) {
+            let (name, version) = split_spec(dep)?;
+            if let Some(previous) = package
+                .dependencies
+                .insert(name.to_owned(), version.to_owned())
+            {
+                ensure!(
+                    previous == version,
+                    "Conflicting dependency pins for {name} in {id}"
+                );
+            }
+            // Official example bundles include copies of the core definitions.
+            // Keep them in the verified install graph, outside the profile catalog.
+            let examples = name.starts_with("hl7.fhir.r") && name.ends_with(".examples");
+            if !examples && !is_core(name) && !holds_no_profiles(name) {
                 queue.push_back(dep.clone());
             }
         }
-        dirs.push((dir, id, pin.dependencies));
-    }
-
-    tokio::task::spawn_blocking(move || {
-        let mut loaded = dirs.into_iter().map(|(dir, id, deps)| -> Result<_> {
-            let mut package = read_folder(&dir.join("package")).map_err(anyhow::Error::msg)?;
-            ensure!(package.id() == id, "Materialized package differs from {id}");
-            for (name, version) in &package.dependencies {
-                let dep = format!("{name}@{version}");
-                ensure!(
-                    deps.contains(&dep),
-                    "Unexpected dependency {dep} in materialized {id}"
-                );
-            }
-            // Local overrides may store resources alongside package/ while
-            // retaining the manifest inside package/.
-            if package.definitions.is_empty() {
-                package.definitions = read_folder(&dir).map_err(anyhow::Error::msg)?.definitions;
-            }
-            Ok(package)
+        // Read only StructureDefinitions from the indexed store. Registry archives
+        // and local overrides need not share the same on-disk directory layout.
+        let mut rows = manager
+            .find_by_type_and_package("StructureDefinition", &package.name)
+            .await?;
+        rows.retain(|r| r.package_version == package.version);
+        rows.sort_by(|a, b| {
+            (&a.canonical_url, &a.version, &a.id).cmp(&(&b.canonical_url, &b.version, &b.id))
         });
-        let package = loaded.next().context("No installed package")??;
-        // Pool indexes by URL, last definition wins. Direct bases take precedence.
-        let dependencies = loaded.rev().collect::<Result<Vec<_>>>()?;
-        Ok(fhir_diff::Loaded {
-            package,
-            dependencies,
-        })
+        for row in rows {
+            let resource = store.get_resource(&row).await?;
+            package.definitions.push(fhir_diff::Definition {
+                file: format!("StructureDefinition-{}.json", resource.id),
+                json: resource.content,
+            });
+        }
+        loaded.push(package);
+    }
+    let mut loaded = loaded.into_iter();
+    let package = loaded.next().context("No installed package")?;
+    Ok(fhir_diff::Loaded {
+        package,
+        dependencies: loaded.rev().collect(),
     })
-    .await?
 }
 
 async fn install(

@@ -260,6 +260,30 @@ fn installed_guides() -> Fixture {
         .append(true)
         .open(root.join("fcm.toml"))
         .unwrap();
+    // The official examples archive also contains the core Patient definition.
+    // It belongs in the lock but must not shadow the embedded core schema.
+    let examples = root.join("examples");
+    fs::create_dir(&examples).unwrap();
+    writeln!(
+        config,
+        r#"
+[[local_packages]]
+name = "hl7.fhir.r4.examples"
+version = "4.0.1"
+path = "examples""#
+    )
+    .unwrap();
+    fs::write(examples.join("package.json"),json!({"name":"hl7.fhir.r4.examples","version":"4.0.1","type":"fhir.examples","fhirVersions":["4.0.1"]}).to_string()).unwrap();
+    fs::write(
+        examples.join("StructureDefinition-Patient.json"),
+        json!({
+            "resourceType":"StructureDefinition","id":"Patient","type":"Patient","status":"active",
+            "url":"http://hl7.org/fhir/StructureDefinition/Patient","version":"4.0.1",
+            "kind":"resource","abstract":false,"derivation":"specialization"
+        })
+        .to_string(),
+    )
+    .unwrap();
     for (name, dep, pin) in [
         ("example.root", "example.middle", "1.0.0"),
         ("example.middle", "example.foo", "1.0.0"),
@@ -280,7 +304,7 @@ path = "{name}""#
             folder.join("package.json"),
             json!({
                 "name":name,"version":"1.0.0","fhirVersions":["4.0.1"],
-                "dependencies":{(dep):pin}
+                "dependencies":{(dep):pin, "hl7.fhir.r4.examples":"4.0.1"}
             })
             .to_string(),
         )
@@ -322,8 +346,8 @@ fn diff_uses_each_installed_roots_own_base_version() {
 }
 
 #[cfg(feature = "local")]
-#[test]
-fn validate_follows_the_exact_transitive_package_pin_offline() {
+#[tokio::test]
+async fn validate_follows_the_exact_transitive_package_pin_offline() {
     let f = installed_guides();
     let root = f.dir.path();
     fs::write(
@@ -349,10 +373,12 @@ fn validate_follows_the_exact_transitive_package_pin_offline() {
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(report["summary"]["invalid"], code);
     }
-    // Replace only the materialized fixture, leaving FCM's underlying blob intact.
-    // A missing pin must not silently fall back to either installed version.
+    // A stale local export cannot override the dependency graph in the store.
     let manifest = root.join("packages/example.middle-1.0.0/package/package.json");
-    fs::remove_file(&manifest).unwrap();
+    fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+    if manifest.exists() {
+        fs::remove_file(&manifest).unwrap();
+    }
     fs::write(
         &manifest,
         json!({
@@ -362,6 +388,31 @@ fn validate_follows_the_exact_transitive_package_pin_offline() {
         .to_string(),
     )
     .unwrap();
+    let check = f
+        .command()
+        .args([
+            "validate",
+            "patient.json",
+            "--offline",
+            "--package",
+            "example.root@1.0.0",
+            "--ig-profile",
+            PROFILE,
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(check.status.code(), Some(1), "{check:?}");
+    // Delete the pinned version from the test store. The other version must
+    // not silently take over even though it declares the same canonical.
+    let mut config = FcmConfig::from_file(&root.join("fcm.toml")).await.unwrap();
+    config.storage.cache_dir = root.join("cache");
+    config.storage.packages_dir = root.join("packages");
+    let manager = CanonicalManager::new(config).await.unwrap();
+    manager
+        .remove_package("example.foo", "1.0.0")
+        .await
+        .unwrap();
+    drop(manager);
     let missing = f
         .command()
         .args([
@@ -375,7 +426,7 @@ fn validate_follows_the_exact_transitive_package_pin_offline() {
         .unwrap();
     assert!(!missing.status.success());
     assert!(
-        String::from_utf8_lossy(&missing.stderr).contains("example.foo@3.0.0"),
+        String::from_utf8_lossy(&missing.stderr).contains("example.foo@1.0.0"),
         "{missing:?}"
     );
     f.assert_no_requests();

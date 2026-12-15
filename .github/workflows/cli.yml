@@ -91,6 +91,9 @@ jobs:
           node-version: 22
       - run: npm run smoke-native -- ../dist
         working-directory: cli/npm
+      - name: Install and restore a real guide in clean package stores
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: python scripts/registry.py target/release/octofhir
       - name: Test a Linux container without a network
         if: runner.os == 'Linux'
         run: |

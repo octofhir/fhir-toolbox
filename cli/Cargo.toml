@@ -37,7 +37,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 fhir-toolbox = { version = "0.2.2", default-features = false, optional = true }
 octofhir-fhirschema = { version = "0.4.1", default-features = false, optional = true }
-octofhir-canonical-manager = { version = "0.2.18", default-features = false, features = ["sqlite", "http"], optional = true }
+octofhir-canonical-manager = { version = "0.2.19", default-features = false, features = ["sqlite", "http"], optional = true }
 octofhir-ucum = { version = "0.9.4", default-features = false, features = ["platform-math", "fhir-quantity"], optional = true }
 fhir-diff = { version = "0.2.0", default-features = false, optional = true }
 rmcp = { version = "3.9", default-features = false, features = ["server", "transport-io"], optional = true }

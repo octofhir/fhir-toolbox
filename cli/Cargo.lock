@@ -1663,9 +1663,9 @@ dependencies = [
 
 [[package]]
 name = "octofhir-canonical-core"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa73534b93b9fd17b75356165f44c2fa76e958ef6e221c5c060a800dfb809cfc"
+checksum = "70a3f64ce4787a723edc22f4a4632a05d0e6a8991d2bf370b389e3d9c53b75d5"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1708,9 +1708,9 @@ dependencies = [
 
 [[package]]
 name = "octofhir-canonical-manager"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5422fcd93cfa041f15739e27e6af24557882040c42277220c7aabb84aaa59244"
+checksum = "35206fedb59a64280841960190b3892bb6bce5c65f748706d364658522c60af2"
 dependencies = [
  "octofhir-canonical-core",
 ]
