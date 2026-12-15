@@ -242,12 +242,14 @@ fn oauth_grants_redaction_and_failed_replacement() {
     ] {
         let request = a.respond("200 OK", r#"{"access_token":"token-A"}"#);
         let mut login = vec!["login", "--auth-flow", flow, "--client-id", "app"];
+        login.extend(["--scope", "openid user/Patient.rs"]);
         login.extend(args);
         home.run(&login, Some(&a.url), "SECRET&+\n", true);
         let req = request.join().unwrap();
         assert!(req.starts_with("POST /tenant/auth/token "));
         assert!(req.contains(&format!("grant_type={grant}")));
         assert!(req.contains("SECRET%26%2B"));
+        assert!(req.contains("scope=openid+user%2FPatient.rs"));
         assert!(!req.to_lowercase().contains("authorization:"));
         assert!(home.run(&["whoami"], None, "", true).contains("Bearer"));
     }

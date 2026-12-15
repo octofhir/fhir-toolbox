@@ -17,8 +17,10 @@ name = "octofhir"
 path = "src/main.rs"
 
 [features]
-default = ["local", "remote", "packages", "units", "diff", "mcp"]
-local = ["dep:fhir-diff", "dep:fhir-toolbox", "dep:octofhir-fhirschema", "dep:octofhir-fhirpath"]
+default = ["local", "remote", "packages", "units", "diff", "mcp", "fsh", "impact"]
+impact = ["local", "diff"]
+fsh = ["dep:maki-core"]
+local = ["dep:fhir-diff", "dep:fhir-toolbox", "dep:octofhir-fhirschema"]
 remote = ["dep:dirs", "dep:reqwest", "dep:tabled", "dep:toml_edit", "dep:url", "dep:serde_yaml_ng", "dep:tempfile"]
 packages = ["dep:octofhir-canonical-manager"]
 units = ["dep:octofhir-ucum", "fhir-toolbox?/units"]
@@ -26,21 +28,21 @@ diff = ["dep:fhir-diff", "dep:octofhir-fhirschema"]
 mcp = ["dep:fhir-diff", "dep:fhir-toolbox", "fhir-toolbox/mcp", "dep:rmcp", "dep:octofhir-fhirschema"]
 
 [dependencies]
+maki-core = { version = "=0.0.7", default-features = false, features = ["project"], optional = true }
 anyhow = "1"
 clap = { version = "4.6", features = ["derive", "env"] }
 clap_complete = "4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
-fhir-toolbox = { version = "0.2.1", default-features = false, optional = true }
+fhir-toolbox = { version = "0.2.2", default-features = false, optional = true }
 octofhir-fhirschema = { version = "0.4.1", default-features = false, optional = true }
-octofhir-fhirpath = { version = "0.5.14", default-features = false, optional = true }
-octofhir-canonical-manager = { version = "0.2.17", default-features = false, features = ["sqlite", "http"], optional = true }
+octofhir-canonical-manager = { version = "0.2.18", default-features = false, features = ["sqlite", "http"], optional = true }
 octofhir-ucum = { version = "0.9.4", default-features = false, features = ["platform-math", "fhir-quantity"], optional = true }
 fhir-diff = { version = "0.2.0", default-features = false, optional = true }
 rmcp = { version = "3.9", default-features = false, features = ["server", "transport-io"], optional = true }
 dirs = { version = "6", optional = true }
-reqwest = { version = "0.13", default-features = false, features = ["json", "query", "form", "rustls"], optional = true }
+reqwest = { version = "0.12.28", default-features = false, features = ["json", "rustls-tls-native-roots"], optional = true }
 tabled = { version = "0.22", optional = true }
 toml_edit = { version = "0.25", optional = true }
 url = { version = "2", optional = true }

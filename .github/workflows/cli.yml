@@ -35,7 +35,7 @@ jobs:
       - run: cargo test --locked --no-default-features
       - name: Check isolated commands
         run: |
-          for feature in local remote units mcp diff packages; do
+          for feature in local remote units mcp diff packages fsh impact; do
             cargo check --locked --no-default-features --features "$feature"
           done
           cargo tree --locked -e normal --no-default-features --features local --prefix none > deps.txt
@@ -86,9 +86,16 @@ jobs:
           python ../tests/stdio.py "$exe" --unified --units
           python scripts/archive.py "$TARGET" "$exe"
           python scripts/check_install.py dist/octofhir-* "$(python -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run smoke-native -- ../dist
+        working-directory: cli/npm
       - name: Test a Linux container without a network
         if: runner.os == 'Linux'
         run: |
+          ldd target/release/octofhir
+          readelf --version-info target/release/octofhir | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1
           (cd dist && sha256sum *.tar.gz > SHA256SUMS)
           docker build -t octofhir-cli:test -f Dockerfile dist
           docker run --rm --network none octofhir-cli:test --offline doctor
@@ -171,11 +178,45 @@ jobs:
             test "$(docker image inspect octofhir-cli:test --format '{{.Architecture}}')" = "$arch"
             tag="$image:$version-$arch"
             docker tag octofhir-cli:test "$tag"
-            docker push "$tag"
-            digest=$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}')
+            docker push "$tag" | tee push.log
+            digest=$(awk '/digest: sha256:/{print $3}' push.log)
             [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
             refs+=("$image@$digest")
           done
           docker buildx imagetools create -t "$image:$version" "${refs[@]}"
           docker buildx imagetools inspect "$image:$version"
           docker run --pull always --rm --network none "$image:$version" --offline doctor
+
+  install:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Read the CLI version
+        id: version
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("cli/Cargo.toml","rb"))["package"]["version"])')
+          echo "number=$version" >> "$GITHUB_OUTPUT"
+      - uses: ./
+        with:
+          version: ${{ steps.version.outputs.number }}
+      - name: Exercise the action and npm package from the public release
+        env:
+          VERSION: ${{ steps.version.outputs.number }}
+        run: |
+          test "$(octofhir --version)" = "octofhir $VERSION"
+          octofhir --offline doctor -f json > action.json
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/cli-v$VERSION"
+          export HOME="$RUNNER_TEMP/fresh-user"
+          mkdir -p "$HOME"
+          cd "$HOME"
+          npx --yes --package="$base/octofhir-cli-$VERSION.tgz" octofhir doctor -f json > online.json
+          archive="octofhir-cli-$VERSION.tgz"
+          curl --fail --silent --show-error --location "$base/$archive" -o "$archive"
+          curl --fail --silent --show-error --location "$base/SHA256SUMS" | grep -F "  $archive" | sha256sum -c -
+          npx --yes --offline --package="$HOME/$archive" octofhir --offline doctor -f json > offline.json
+          diff -u "$GITHUB_WORKSPACE/action.json" offline.json
+          test -n "$(find .cache/octofhir -type f -name octofhir -print -quit)"

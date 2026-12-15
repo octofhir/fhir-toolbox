@@ -14,7 +14,7 @@ pub enum Package {
     Install {
         #[arg(value_name = "NAME@VERSION")]
         spec: String,
-        /// Check the result against fcm.lock without updating the lockfile.
+        /// Restore missing archives pinned in fcm.lock, or verify only with --offline. Never rewrite the lock.
         #[arg(long)]
         frozen_lockfile: bool,
     },
@@ -59,27 +59,23 @@ fn split_spec(spec: &str) -> Result<(&str, &str)> {
         .with_context(|| format!("Expected name@version, got {spec:?}"))
 }
 
-async fn require_installed(manager: &CanonicalManager, name: &str, version: &str) -> Result<()> {
-    let store = manager
-        .sqlite_storage_handle()
-        .context("Missing SQLite package store")?;
-    ensure!(
-        store.has_package(name, version).await?,
-        "{name}@{version} is not installed. Run `octofhir package install {name}@{version}` online first."
-    );
-    Ok(())
-}
-
-/// Return the installed root first, then its non-core profile dependencies.
-/// Use package manifests, not canonical matches or the latest installed version:
-/// different packages can declare the same canonical and business version.
+/// FCM supplies exact edges from the stored manifests and registry metadata.
+/// Walk the selected guide first, ignoring terminology and built-in core bases.
 #[cfg(any(feature = "local", feature = "diff", feature = "mcp"))]
-pub async fn installed_dirs(spec: &str) -> Result<Vec<std::path::PathBuf>> {
-    use fhir_diff::package::{holds_no_profiles, is_core};
-    use octofhir_canonical_manager::package::PackageManifest;
-    use std::collections::{HashSet, VecDeque};
+pub async fn installed_package(spec: &str) -> Result<fhir_diff::Loaded> {
+    use fhir_diff::package::{holds_no_profiles, is_core, read_folder};
+    use std::collections::{HashMap, HashSet, VecDeque};
 
+    let (name, version) = split_spec(spec)?;
     let manager = manager().await?;
+    manager.assert_package_complete(name, version).await?;
+    let mut pins: HashMap<_, _> = manager
+        .build_lockfile()
+        .await?
+        .packages
+        .into_iter()
+        .map(|pin| (format!("{}@{}", pin.name, pin.version), pin))
+        .collect();
     let mut dirs = Vec::new();
     let mut queue = VecDeque::from([spec.to_owned()]);
     let mut seen = HashSet::new();
@@ -87,56 +83,39 @@ pub async fn installed_dirs(spec: &str) -> Result<Vec<std::path::PathBuf>> {
         if !seen.insert(id.clone()) {
             continue;
         }
-        let (name, version) = split_spec(&id)?;
-        require_installed(&manager, name, version).await?;
-        let dir = manager
-            .package_dir(name, version)
-            .await
-            .with_context(|| format!("Cannot open {id}"))?;
-        let file = dir.join("package").join("package.json");
-        let bytes =
-            std::fs::read(&file).with_context(|| format!("Cannot read {}", file.display()))?;
-        let manifest: PackageManifest =
-            serde_json::from_slice(&bytes).with_context(|| format!("Invalid manifest for {id}"))?;
-        ensure!(
-            manifest.name == name && manifest.version == version,
-            "Expected {id}, found {}@{} in {}",
-            manifest.name,
-            manifest.version,
-            file.display()
-        );
-        let mut deps: Vec<_> = manifest.dependencies.into_iter().collect();
-        deps.sort_unstable();
-        for (dep, pin) in deps {
-            if is_core(&dep) || holds_no_profiles(&dep) {
-                continue;
+        let pin = pins
+            .remove(&id)
+            .with_context(|| format!("Missing installed package {id}"))?;
+        let dir = manager.package_dir(&pin.name, &pin.version).await?;
+        for dep in &pin.dependencies {
+            let (name, _) = split_spec(dep)?;
+            if !is_core(name) && !holds_no_profiles(name) {
+                queue.push_back(dep.clone());
             }
-            queue.push_back(format!("{dep}@{pin}"));
         }
-        dirs.push(dir);
+        dirs.push((dir, id, pin.dependencies));
     }
-    Ok(dirs)
-}
 
-/// Load the exact installed profiles. Pool indexes by URL, last definition wins,
-/// so put direct dependencies after more distant ones.
-/// Registry tarballs store resources in package/. FCM 0.2.17 stores local overrides'
-/// resources alongside package/, with their manifest still inside package/.
-#[cfg(any(feature = "local", feature = "diff", feature = "mcp"))]
-pub async fn installed_package(spec: &str) -> Result<fhir_diff::Loaded> {
-    let dirs = installed_dirs(spec).await?;
     tokio::task::spawn_blocking(move || {
-        let mut loaded = dirs.into_iter().map(|dir| -> Result<_> {
-            let mut package = fhir_diff::package::read_folder(&dir.join("package"))
-                .map_err(anyhow::Error::msg)?;
+        let mut loaded = dirs.into_iter().map(|(dir, id, deps)| -> Result<_> {
+            let mut package = read_folder(&dir.join("package")).map_err(anyhow::Error::msg)?;
+            ensure!(package.id() == id, "Materialized package differs from {id}");
+            for (name, version) in &package.dependencies {
+                let dep = format!("{name}@{version}");
+                ensure!(
+                    deps.contains(&dep),
+                    "Unexpected dependency {dep} in materialized {id}"
+                );
+            }
+            // Local overrides may store resources alongside package/ while
+            // retaining the manifest inside package/.
             if package.definitions.is_empty() {
-                package.definitions = fhir_diff::package::read_folder(&dir)
-                    .map_err(anyhow::Error::msg)?
-                    .definitions;
+                package.definitions = read_folder(&dir).map_err(anyhow::Error::msg)?.definitions;
             }
             Ok(package)
         });
         let package = loaded.next().context("No installed package")??;
+        // Pool indexes by URL, last definition wins. Direct bases take precedence.
         let dependencies = loaded.rev().collect::<Result<Vec<_>>>()?;
         Ok(fhir_diff::Loaded {
             package,
@@ -154,37 +133,27 @@ async fn install(
 ) -> Result<()> {
     let (name, version) = split_spec(spec)?;
     let root = std::env::current_dir()?;
-    if frozen {
-        let lock = Lockfile::load_or_empty(&root).await?;
-        ensure!(
-            lock.packages
-                .iter()
-                .any(|p| p.name == name && p.version == version),
-            "{spec} is missing from fcm.lock"
-        );
+    if !offline {
+        let package = PackageSpec {
+            name: name.to_owned(),
+            version: version.to_owned(),
+            priority: 1,
+            url: None,
+        };
+        let options = InstallOptions {
+            frozen_lockfile: frozen,
+            project_root: Some(root.clone()),
+        };
+        manager
+            .install_packages_batch_with_options(vec![package], options)
+            .await
+            .with_context(|| format!("Cannot install {spec}"))?;
     }
-    if offline {
-        require_installed(manager, name, version).await?;
-        if frozen {
-            manager.assert_lockfile_unchanged(&root).await?;
-        }
-        return Ok(());
+    manager.assert_package_complete(name, version).await?;
+    if offline && frozen {
+        manager.assert_lockfile_unchanged(&root).await?;
     }
-    let package = PackageSpec {
-        name: name.to_owned(),
-        version: version.to_owned(),
-        priority: 1,
-        url: None,
-    };
-    let options = InstallOptions {
-        frozen_lockfile: frozen,
-        project_root: Some(root),
-    };
-    manager
-        .install_packages_batch_with_options(vec![package], options)
-        .await
-        .with_context(|| format!("Cannot install {spec}"))?;
-    require_installed(manager, name, version).await
+    Ok(())
 }
 
 pub async fn run(cmd: Package, format: Option<String>, offline: bool) -> Result<u8> {
@@ -277,7 +246,6 @@ pub async fn run(cmd: Package, format: Option<String>, offline: bool) -> Result<
         Package::Lock { check } => {
             let root = std::env::current_dir()?;
             if check {
-                ensure!(root.join(Lockfile::FILE_NAME).is_file(), "Missing fcm.lock");
                 manager.assert_lockfile_unchanged(&root).await?;
             } else {
                 manager.write_lockfile(&root).await?;

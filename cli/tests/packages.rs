@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 #![cfg(feature = "packages")]
 
+use octofhir_canonical_manager::{
+    CanonicalManager, FcmConfig,
+    store::{LockedPackage, Lockfile},
+};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -117,7 +121,8 @@ fn installed_versions_resolve_by_business_version_without_network() {
     let miss = f.run(&["install", FIRST, "--offline"]);
     assert!(!miss.status.success());
     assert!(
-        String::from_utf8_lossy(&miss.stderr).contains("not installed"),
+        String::from_utf8_lossy(&miss.stderr)
+            .contains("Missing installed package example.foo@1.0.0"),
         "{miss:?}"
     );
     assert!(!f.run(&["install", "../escape@1.0.0"]).status.success());
@@ -173,43 +178,56 @@ fn frozen_install_and_lock_check_leave_lockfile_untouched() {
     f.assert_no_requests();
 }
 
+fn serve(f: &Fixture, responses: Vec<(String, Vec<u8>)>) -> thread::JoinHandle<()> {
+    let listener = f.registry.try_clone().unwrap();
+    thread::spawn(move || {
+        for (path, body) in responses {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::WouldBlock
+                            && Instant::now() < deadline =>
+                    {
+                        thread::sleep(Duration::from_millis(10))
+                    }
+                    Err(e) => panic!("{e}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut lines = BufReader::new(&stream).lines();
+            let request = lines.next().unwrap().unwrap();
+            assert!(request.starts_with(&format!("GET {path} ")), "{request}");
+            for line in lines {
+                if line.unwrap().is_empty() {
+                    break;
+                }
+            }
+            let mime = if path.ends_with(".tgz") {
+                "application/gzip"
+            } else {
+                "application/json"
+            };
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",body.len()).unwrap();
+            stream.write_all(&body).unwrap();
+        }
+    })
+}
+
 #[test]
 fn explicit_search_queries_configured_registry() {
     let f = Fixture::new();
-    let listener = f.registry.try_clone().unwrap();
-    let server = thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        let mut stream = loop {
-            match listener.accept() {
-                Ok((stream, _)) => break stream,
-                Err(e)
-                    if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline =>
-                {
-                    thread::sleep(Duration::from_millis(10))
-                }
-                Err(e) => panic!("{e}"),
-            }
-        };
-        stream.set_nonblocking(false).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .unwrap();
-        let mut lines = BufReader::new(&stream).lines();
-        assert!(
-            lines
-                .next()
-                .unwrap()
-                .unwrap()
-                .starts_with("GET /catalog?name=foo ")
-        );
-        for line in lines {
-            if line.unwrap().is_empty() {
-                break;
-            }
-        }
-        let body = r#"[{"Name":"example.foo","Version":"1.0.0"}]"#;
-        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
-    });
+    let server = serve(
+        &f,
+        vec![(
+            "/catalog?name=foo".into(),
+            br#"[{"Name":"example.foo","Version":"1.0.0"}]"#.to_vec(),
+        )],
+    );
     let result = f.ok(&["search", "foo"]);
     server.join().unwrap();
     assert_eq!(result["source"], "registry");
@@ -360,5 +378,150 @@ fn validate_follows_the_exact_transitive_package_pin_offline() {
         String::from_utf8_lossy(&missing.stderr).contains("example.foo@3.0.0"),
         "{missing:?}"
     );
+    f.assert_no_requests();
+}
+
+#[test]
+fn frozen_install_never_downloads_a_missing_local_override() {
+    let seed = Fixture::new();
+    seed.ok(&["install", FIRST]);
+    seed.ok(&["lock"]);
+    let lock = fs::read(seed.dir.path().join("fcm.lock")).unwrap();
+    let empty = Fixture::new();
+    let root = empty.dir.path();
+    fs::write(root.join("fcm.lock"), &lock).unwrap();
+    let result = empty.run(&["install", FIRST, "--frozen-lockfile"]);
+    assert!(!result.status.success(), "{result:?}");
+    assert_eq!(empty.ok(&["list"])["packages"], json!([]));
+    assert_eq!(fs::read(root.join("fcm.lock")).unwrap(), lock);
+    empty.assert_no_requests();
+}
+
+#[tokio::test]
+async fn missing_exact_dependency_rejects_install_and_lock_even_with_other_versions() {
+    let f = Fixture::new();
+    let root = f.dir.path();
+    fs::write(
+        root.join("ig-1/package.json"),
+        json!({
+            "name":"example.foo","version":"1.0.0","fhirVersions":["4.0.1"],
+            "dependencies":{"example.foo":"2.0.0"}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    f.ok(&["install", FIRST]);
+    f.ok(&["lock"]);
+    let lock = fs::read(root.join("fcm.lock")).unwrap();
+    for spec in [FIRST, SECOND] {
+        f.ok(&["install", spec, "--frozen-lockfile"]);
+    }
+
+    // Remove just one version from this fixture's store. The materialized
+    // package directory is no longer authoritative for graph verification.
+    let mut config = FcmConfig::from_file(&root.join("fcm.toml")).await.unwrap();
+    config.storage.cache_dir = root.join("cache");
+    config.storage.packages_dir = root.join("packages");
+    let manager = CanonicalManager::new(config).await.unwrap();
+    manager
+        .remove_package("example.foo", "2.0.0")
+        .await
+        .unwrap();
+    drop(manager);
+    assert_eq!(f.ok(&["list"])["packages"], json!([FIRST]));
+    for args in [
+        &["install", FIRST, "--offline"][..],
+        &["install", FIRST, "--frozen-lockfile"],
+        &["install", FIRST, "--offline", "--frozen-lockfile"],
+        &["lock", "--check"],
+        &["lock"],
+    ] {
+        let result = f.run(args);
+        assert!(!result.status.success(), "{args:?}: {result:?}");
+        assert_eq!(fs::read(root.join("fcm.lock")).unwrap(), lock);
+    }
+    f.assert_no_requests();
+}
+
+fn tarball(f: &Fixture, name: &str, dependencies: Value) -> Vec<u8> {
+    let dir = f.dir.path().join(name);
+    fs::create_dir_all(dir.join("package")).unwrap();
+    fs::write(
+        dir.join("package/package.json"),
+        json!({
+            "name":name, "version":"1.0.0", "fhirVersions":["4.0.1"], "dependencies":dependencies
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        dir.join("package/ValueSet-test.json"),
+        json!({
+            "resourceType":"ValueSet","id":"test","status":"active",
+            "url":format!("http://example.org/ValueSet/{name}")
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let output = Command::new("tar")
+        .current_dir(dir)
+        .args(["-czf", "-", "package"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    output.stdout
+}
+
+#[tokio::test]
+async fn frozen_restore_fetches_only_locked_archives_and_offline_never_fetches() {
+    let f = Fixture::new();
+    let root = f.dir.path();
+    let mut lock = Lockfile::empty();
+    let mut responses = Vec::new();
+    for (name, deps) in [
+        ("example.base", json!({})),
+        ("example.root", json!({"example.base":"1.0.0"})),
+    ] {
+        let archive = tarball(&f, name, deps.clone());
+        let path = format!("/-/{}-1.0.0.tgz", name);
+        lock.upsert(LockedPackage {
+            name: name.into(),
+            version: "1.0.0".into(),
+            resolved: format!("http://{}{path}", f.registry.local_addr().unwrap()),
+            integrity: Lockfile::compute_integrity(&archive),
+            fhir_version: Some("4.0.1".into()),
+            dependencies: deps
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(|key| format!("{key}@1.0.0"))
+                .collect(),
+        });
+        responses.push((path, archive));
+    }
+    lock.save(root).await.unwrap();
+    let original = fs::read(root.join("fcm.lock")).unwrap();
+    let spec = "example.root@1.0.0";
+    for args in [
+        &["install", spec, "--frozen-lockfile", "--offline"][..],
+        &["install", "example.root@2.0.0", "--frozen-lockfile"],
+        &["install", "example.base@1.0.0", "--frozen-lockfile"],
+    ] {
+        let output = f.run(args);
+        assert!(!output.status.success(), "{args:?}: {output:?}");
+    }
+    f.assert_no_requests();
+    assert_eq!(f.ok(&["list"])["packages"], json!([]));
+    let server = serve(&f, responses);
+    f.ok(&["install", spec, "--frozen-lockfile"]);
+    server.join().unwrap();
+    assert_eq!(
+        f.ok(&["list"])["packages"],
+        json!(["example.base@1.0.0", spec])
+    );
+    f.ok(&["lock", "--check"]);
+    f.ok(&["install", spec, "--frozen-lockfile", "--offline"]);
+    f.ok(&["install", spec, "--frozen-lockfile"]);
+    assert_eq!(fs::read(root.join("fcm.lock")).unwrap(), original);
     f.assert_no_requests();
 }

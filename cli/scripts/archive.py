@@ -63,7 +63,7 @@ with tempfile.TemporaryDirectory() as temp:
 
     info = json.loads(invoke("doctor", "-f", "json"))
     assert info["arch"] == target.split("-")[0]
-    assert {"validate", "path", "login", "mcp", "diff", "ucum", "package"} <= set(
+    assert {"validate", "path", "login", "mcp", "diff", "ucum", "package", "fsh", "impact"} <= set(
         info["commands"]
     )
     assert f'version = "{info["version"]}"' in (root / "Cargo.toml").read_text()
@@ -73,4 +73,43 @@ with tempfile.TemporaryDirectory() as temp:
     assert "abc" in invoke("path", "Patient.id", "-", data=patient)
     invoke("ucum", "validate", "mg/dL")
     invoke("get", "Patient/1", code=2)
+    core = directory / "core"
+    core.mkdir()
+    (core / "package.json").write_text(json.dumps({
+        "name": "hl7.fhir.r4.core", "version": "4.0.1", "fhirVersions": ["4.0.1"]
+    }))
+    (directory / "fcm.toml").write_text("""
+packages = []
+[registry]
+url = "http://127.0.0.1:1/"
+fallbacks = []
+timeout = 1
+retry_attempts = 1
+[storage]
+cache_dir = "cache"
+packages_dir = "packages"
+[[local_packages]]
+name = "hl7.fhir.r4.core"
+version = "4.0.1"
+path = "core"
+""")
+    env.update(USERPROFILE=temp, FCM_CACHE_DIR=str(directory / "cache"),
+               FCM_PACKAGES_DIR=str(directory / "packages"), PATH="")
+    sources = directory / "input/fsh"
+    sources.mkdir(parents=True)
+    (sources / "demo.fsh").write_text('CodeSystem: Colors\nId: colors\n* #red "Red"\n')
+    (directory / "maki.yaml").write_text("""build:
+  id: example.ig
+  canonical: https://example.org/fhir
+  name: ExampleIG
+  status: draft
+  version: 1.0.0
+  fhirVersion: ['4.0.1']
+""")
+    invoke("fsh", "build", code=2)
+    subprocess.run([str(binary), "package", "install", "hl7.fhir.r4.core@4.0.1"],
+                   env=env, cwd=temp, timeout=45, check=True)
+    assert json.loads(invoke("fsh", "build", "-f", "json"))["resources"] == 1
+    output = directory / "fsh-generated/resources/CodeSystem-colors.json"
+    assert json.loads(output.read_text())["concept"][0]["code"] == "red"
 print(archive.name, hashlib.sha256(archive.read_bytes()).hexdigest())

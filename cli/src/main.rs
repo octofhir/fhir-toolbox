@@ -7,6 +7,10 @@ use serde_json::json;
 
 #[cfg(feature = "diff")]
 mod diff;
+#[cfg(feature = "fsh")]
+mod fsh;
+#[cfg(feature = "impact")]
+mod impact;
 #[cfg(feature = "local")]
 mod local;
 #[cfg(feature = "packages")]
@@ -63,9 +67,13 @@ enum Command {
     /// Compare two local or installed FHIR packages.
     #[cfg(feature = "diff")]
     Diff(diff::Args),
+    /// Check local resources against two isolated versions of an implementation guide.
+    #[cfg(feature = "impact")]
+    Impact(impact::Args),
     /// Build FHIR Shorthand projects with Maki.
     #[command(subcommand)]
-    Fsh(Fsh),
+    #[cfg(feature = "fsh")]
+    Fsh(fsh::Fsh),
     /// Serve the Toolbox over MCP on standard input and output.
     #[cfg(feature = "mcp")]
     Mcp {
@@ -75,24 +83,17 @@ enum Command {
         /// FHIR release (R4, R4B, R5 or R6).
         #[arg(long, default_value = "R4")]
         fhir: String,
+        /// Preload the original guide for the assess_impact tool.
+        #[arg(long, requires = "to")]
+        from: Option<String>,
+        /// Preload the proposed guide for the assess_impact tool.
+        #[arg(long, requires = "from")]
+        to: Option<String>,
     },
     /// Print shell completion code.
     Completions { shell: clap_complete::Shell },
     /// Show the build, platform and available commands without contacting a server.
     Doctor,
-}
-
-#[derive(Subcommand)]
-enum Fsh {
-    /// Compile a project with the installed maki executable.
-    Build {
-        #[arg(default_value = ".")]
-        project: std::path::PathBuf,
-        #[arg(short, long)]
-        output: Option<std::path::PathBuf>,
-        #[arg(long)]
-        snapshot: bool,
-    },
 }
 
 #[cfg(any(feature = "local", feature = "diff", feature = "mcp"))]
@@ -145,8 +146,15 @@ async fn run(cli: Cli) -> Result<u8> {
         Command::Ucum(cmd) => return units::run(cmd, cli.format.as_deref()),
         #[cfg(feature = "diff")]
         Command::Diff(cmd) => return diff::run(cmd, cli.format.as_deref()).await,
+        #[cfg(feature = "impact")]
+        Command::Impact(cmd) => return impact::run(cmd, cli.format.as_deref()).await,
         #[cfg(feature = "mcp")]
-        Command::Mcp { packages, fhir } => {
+        Command::Mcp {
+            packages,
+            fhir,
+            from,
+            to,
+        } => {
             use rmcp::ServiceExt;
             let release = octofhir_fhirschema::FhirVersion::parse(&fhir)
                 .ok_or_else(|| anyhow::anyhow!("Unknown FHIR release: {fhir}"))?;
@@ -155,36 +163,28 @@ async fn run(cli: Cli) -> Result<u8> {
                 builder = builder.loaded_package(load_package(&spec).await?);
             }
             let server = fhir_toolbox::mcp::Server::new(builder.build().await?);
+            let server = if let (Some(old), Some(new)) = (from, to) {
+                let pair = fhir_toolbox::impact::Impact::new(
+                    load_package(&old).await?,
+                    load_package(&new).await?,
+                )
+                .await?;
+                anyhow::ensure!(
+                    pair.version() == release,
+                    "Select the guides' FHIR release with --fhir"
+                );
+                server.with_impact(pair)
+            } else {
+                server
+            };
             server
                 .serve(rmcp::transport::stdio())
                 .await?
                 .waiting()
                 .await?;
         }
-        Command::Fsh(Fsh::Build {
-            project,
-            output,
-            snapshot,
-        }) => {
-            use anyhow::Context;
-            anyhow::ensure!(!cli.offline, "Maki cannot guarantee offline builds");
-            anyhow::ensure!(
-                cli.format.is_none(),
-                "FSH build output is controlled by Maki"
-            );
-            let mut child = std::process::Command::new("maki");
-            child.arg("build").arg(project.canonicalize()?);
-            if let Some(path) = output {
-                child.arg("--output").arg(path);
-            }
-            if snapshot {
-                child.arg("--snapshot");
-            }
-            let status = child
-                .status()
-                .context("Install Maki and put maki on PATH to build FSH projects")?;
-            return Ok(if status.success() { 0 } else { 1 });
-        }
+        #[cfg(feature = "fsh")]
+        Command::Fsh(cmd) => return fsh::run(cmd, cli.format.as_deref(), cli.offline).await,
         Command::Completions { shell } => clap_complete::generate(
             shell,
             &mut Cli::command(),

@@ -1,4 +1,4 @@
-One native command for local validation, FHIRPath, pinned packages, profile comparison, UCUM, MCP and HTTP operations. No server or Rust toolchain is required.
+One native command for local validation, FHIRPath, pinned packages, profile comparison, FHIR Shorthand compilation, UCUM, MCP and HTTP operations. No server or Rust toolchain is required.
 
 Select a native archive for macOS, Linux or Windows. Verify it against SHA256SUMS before extracting. Run `octofhir doctor` to inspect the installed commands. The earlier `fhir-toolbox` MCP executable remains compatible.
 

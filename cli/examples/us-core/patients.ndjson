@@ -1,0 +1,3 @@
+{"resourceType":"Patient","identifier":[{"system":"https://example.org/id","value":"demo-a"}],"name":[{"family":"Rivera"}]}
+{"resourceType":"Patient","identifier":[{"system":"https://example.org/id","value":"demo-b"}],"name":[{"family":"Rivera"}],"gender":"other"}
+{"resourceType":"Patient","active":true}

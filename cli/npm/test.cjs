@@ -76,11 +76,12 @@ test('verified release, cold download, offline npx and tamper checks', async t =
   const packed = JSON.parse(run('npm', ['pack', '--json'], source))[0];
   assert.equal(packed.filename, 'octofhir-cli-' + version + '.tgz');
   assert.ok(packed.files.some(f => f.path === 'manifest.json'));
-  const launch = () => run('npx', [
+  const launch = (...extra) => run('npx', [
     '--yes', '--offline', '--package=' + join(source, packed.filename),
-    'octofhir', 'package', 'resolve', 'http://example.org/test|1', '--offline',
+    'octofhir', 'package', 'resolve', 'http://example.org/test|1', ...extra,
   ]);
-  assert.equal(launch().trim(), 'package resolve http://example.org/test|1 --offline');
+  assert.equal(launch().trim(), '--offline package resolve http://example.org/test|1');
+  assert.equal(launch('--offline').trim(), 'package resolve http://example.org/test|1 --offline');
   await writeFile(cached, 'corrupt');
   assert.throws(launch, /SHA-256 mismatch/);
 });

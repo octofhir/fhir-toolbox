@@ -6,7 +6,7 @@ const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const { mkdir, mkdtemp, chmod, rename, rm } = fs.promises;
 const { homedir } = require('node:os');
-const { join } = require('node:path');
+const { basename, dirname, join } = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { pipeline } = require('node:stream/promises');
 const { version } = require('./package.json');
@@ -44,11 +44,15 @@ function extract(archive, destination) {
   const windows = archive.endsWith('.zip');
   const binary = windows ? 'octofhir.exe' : 'octofhir';
   const useUnzip = windows && process.platform !== 'win32';
+  // Git for Windows can put GNU tar before the built-in ZIP-capable bsdtar.
+  const tar = process.platform === 'win32'
+    ? join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
+    : 'tar';
   const fd = fs.openSync(destination, 'wx', 0o600);
   try {
-    const result = spawnSync(useUnzip ? 'unzip' : 'tar',
-      [useUnzip ? '-p' : '-xOf', archive, binary],
-      { stdio: ['ignore', fd, 'inherit'], windowsHide: true });
+    const result = spawnSync(useUnzip ? 'unzip' : tar,
+      [useUnzip ? '-p' : '-xOf', basename(archive), binary],
+      { cwd: dirname(archive), stdio: ['ignore', fd, 'inherit'], windowsHide: true });
     if (result.error) throw result.error;
     if (result.status !== 0 || !fs.fstatSync(fd).size) {
       throw new Error('Cannot extract ' + binary + ' from ' + archive);
@@ -99,6 +103,7 @@ async function executable(manifest, offline, download = fetch) {
 async function main() {
   const args = process.argv.slice(2);
   const offline = args.includes('--offline') || process.env.npm_config_offline === 'true';
+  if (offline && !args.includes('--offline')) args.unshift('--offline');
   const binary = await executable(require('./manifest.json'), offline);
   const result = spawnSync(binary, args, { stdio: 'inherit' });
   if (result.error) throw result.error;

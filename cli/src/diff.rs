@@ -5,6 +5,12 @@ use fhir_diff::{Filter, Pool, Severity, report};
 pub struct Args {
     old: String,
     new: String,
+    /// Additional base package for the old guide only. Repeat for multiple bases.
+    #[arg(long = "old-base")]
+    old_bases: Vec<String>,
+    /// Additional base package for the new guide only. Repeat for multiple bases.
+    #[arg(long = "new-base")]
+    new_bases: Vec<String>,
     /// Return exit status 1 when a breaking change is found.
     #[arg(long)]
     fail_on_breaking: bool,
@@ -13,10 +19,41 @@ pub struct Args {
     profiles: Vec<String>,
 }
 
+pub(crate) async fn side(root: &str, bases: &[String]) -> Result<fhir_diff::Loaded> {
+    let mut loaded = crate::load_package(root).await?;
+    for spec in bases {
+        let base = crate::load_package(spec).await?;
+        let package = &base.package;
+        if let Some(pin) = loaded.package.dependencies.get(&package.name) {
+            anyhow::ensure!(
+                pin == &package.version,
+                "{} requires {}@{}, found {}",
+                loaded.package.id(),
+                package.name,
+                pin,
+                package.version
+            );
+        }
+        anyhow::ensure!(
+            package.name != loaded.package.name
+                && !loaded
+                    .dependencies
+                    .iter()
+                    .any(|other| other.name == package.name && other.version != package.version),
+            "Conflicting base {} for {}",
+            package.id(),
+            loaded.package.id()
+        );
+        loaded.dependencies.extend(base.dependencies);
+        loaded.dependencies.push(base.package);
+    }
+    Ok(loaded)
+}
+
 pub async fn run(args: Args, format: Option<&str>) -> Result<u8> {
-    let before = crate::load_package(&args.old).await?;
-    let after = crate::load_package(&args.new).await?;
-    let (a, b) = Pool::pair(&before, &after);
+    let before = side(&args.old, &args.old_bases).await?;
+    let after = side(&args.new, &args.new_bases).await?;
+    let (a, b) = (Pool::new(&before), Pool::new(&after));
     let report = fhir_diff::diff(
         &before.package.id(),
         &a,

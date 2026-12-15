@@ -9,8 +9,8 @@ use anyhow::{Result, ensure};
 use clap::{Args, Subcommand};
 use fhir_toolbox::Toolbox;
 use octofhir_fhirschema::validation::{ResourceJsonError, SourceIssue, parse_resource_json};
-use octofhir_fhirschema::{FhirVersion, ValidationResult, get_schemas};
-use serde_json::{Value, json};
+use octofhir_fhirschema::{FhirVersion, get_schemas};
+use serde_json::Value;
 
 use output::{Diagnostic, Format, Record, Report, Status};
 
@@ -65,8 +65,7 @@ struct Session {
 impl Session {
     async fn evaluate(&self, source: &str, line: Option<usize>, text: Option<&str>) -> Record {
         let mut row = Record::new(source, line);
-        let mut args = json!({});
-        if let Some(text) = text {
+        let resource = if let Some(text) = text {
             let resource = match parse_resource_json(text, self.version) {
                 Ok(value) => value,
                 Err(ResourceJsonError::Syntax(error)) => {
@@ -97,33 +96,28 @@ impl Session {
                     "Expected a FHIR object with a resourceType",
                 );
             }
-            args["resource"] = resource;
-        }
-        let (tool, code) = match &self.operation {
+            Some(resource)
+        } else {
+            None
+        };
+        match &self.operation {
             Operation::Validate(profile) => {
-                if let Some(url) = profile {
-                    args["profile"] = Value::String(url.clone());
+                let Some(resource) = resource else {
+                    return row.failed("resource.type", "Expected a FHIR resource");
+                };
+                match self.toolbox.validate(&resource, profile.as_deref()).await {
+                    Ok(result) => row.validation(result),
+                    Err(error) => row.failed("validation.execution", error.to_string()),
                 }
-                ("validate_resource", "validation.execution")
             }
             Operation::Path(expression) => {
-                args["expression"] = Value::String(expression.clone());
-                ("evaluate_fhirpath", "fhirpath.execution")
-            }
-        };
-        let response = match self.toolbox.call(tool, &args).await {
-            Ok(value) => value,
-            Err(error) => return row.failed(code, error.to_string()),
-        };
-        match self.operation {
-            Operation::Validate(_) => match serde_json::from_value::<ValidationResult>(response) {
-                Ok(validation) => row.validation(validation),
-                Err(error) => row.failed("validation.response", error.to_string()),
-            },
-            Operation::Path(_) => {
-                let mut response = response;
-                row.result = Some(response["result"].take());
-                row
+                match self.toolbox.evaluate(expression, resource.as_ref()).await {
+                    Ok(values) => {
+                        row.result = Some(Value::Array(values));
+                        row
+                    }
+                    Err(error) => row.failed("fhirpath.execution", error.to_string()),
+                }
             }
         }
     }
@@ -168,7 +162,7 @@ impl Session {
     }
 }
 
-fn extension(path: &Path) -> String {
+pub(crate) fn extension(path: &Path) -> String {
     path.extension()
         .and_then(|e| e.to_str())
         .unwrap_or_default()
@@ -176,7 +170,7 @@ fn extension(path: &Path) -> String {
 }
 
 // Do not follow descendant symlinks, including loops or links outside the requested tree.
-fn collect(dir: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
+pub(crate) fn collect(dir: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let kind = entry.file_type()?;

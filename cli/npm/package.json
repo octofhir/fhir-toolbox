@@ -13,6 +13,7 @@
   "files": ["octofhir.cjs", "manifest.json", "LICENSE", "NOTICE"],
   "publishConfig": { "access": "public" },
   "scripts": {
+    "smoke-native": "node smoke-native.cjs",
     "test": "node --test test.cjs",
     "prepack": "node prepare-release.cjs --check"
   }

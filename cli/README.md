@@ -62,7 +62,99 @@ octofhir diff hl7.fhir.us.core@6.1.0 hl7.fhir.us.core@9.0.0 --format markdown
 octofhir mcp --package hl7.fhir.us.core@9.0.0
 ```
 
+A frozen install checks the entire configured store against `fcm.lock`.
+It can restore missing packages in the requested dependency graph using
+only exact archive URLs under configured registries, SHA-512 integrity
+values and pinned FHIR versions. It never follows redirects, consults live
+registry metadata or rewrites the lock. Missing local overrides and missing
+packages outside the requested graph fail before download. For verification
+only, add `--offline`. Both lock commands reject incomplete graphs.
+Retry a normal install to repair an interrupted download. Old locks created
+with Canonical Manager 0.2.17 may contain guessed archive URLs. If those URLs
+fail, reinstall in a clean store and review the regenerated lock.
+
 Use `diff --fail-on-breaking` to return status 1 for potential breaking changes. A profile change alone does not establish that a particular resource fails validation. Inspect the report notes for unresolved bases. Diff supports text, Markdown, JSON and SARIF. MCP reserves stdout for protocol messages. Use the full `--package` flag with `octofhir mcp`. The legacy `fhir-toolbox -p` syntax stays available on the previous executable.
+
+## Check the effect on local data
+
+Try the [three synthetic US Core patients](examples/us-core/README.md). Use `diff` for potential changes to profiles. Use `impact` to validate each
+resource twice with independently prepared guides. No resource is sent to
+an HTTP server. Both roots must declare the same single FHIR release.
+
+```sh
+octofhir --offline impact --from hl7.fhir.us.core@6.1.0 --to hl7.fhir.us.core@9.0.0 \
+  --input ./examples --format json > impact.json
+octofhir --offline impact --from ./old --to ./new --input patients.ndjson \
+  --old-base ./sdc3 --new-base ./sdc4 \
+  --ig-profile http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient
+octofhir --offline mcp --from hl7.fhir.us.core@6.1.0 --to hl7.fhir.us.core@9.0.0
+```
+
+Use `--old-base` and `--new-base` with local folders for either `diff` or
+`impact`. Repeat for additional bases. Each side uses only its own profiles.
+For installed packages the CLI follows pinned profile dependencies.
+
+Use `--ig-profile` with an unversioned canonical URL. Without it, the CLI
+matches the URL portion of `meta.profile` against the two roots. If no
+profile is declared it looks for one unambiguous profile of the resource
+type. Missing or ambiguous matches are unresolved. Terminology binding
+checks requiring a terminology provider are outside this assessment.
+
+Input can be a file, a directory, or `-` for stdin with optional `--ndjson`.
+Bundle entries are assessed independently. This checks neither the Bundle
+envelope nor references across entries. JSON includes results and counts.
+NDJSON ends with a summary. Reports use one-based file, line and entry
+positions. Files are sorted by path. Keep reports outside the input tree.
+
+| Result | Meaning |
+|---|---|
+| `newly_invalid` | Passed before and failed after |
+| `newly_valid` | Failed before and passed after |
+| `unchanged_valid` | Passed both |
+| `unchanged_invalid` | Failed both, possibly for different reasons |
+| `unresolved` | An input or profile could not be assessed |
+
+The overlapping `previously_valid` count includes any known pass on the old
+guide. Exit 2 takes precedence for unresolved records or execution errors,
+then 1 for newly invalid resources, otherwise 0. When both guides are
+supplied to MCP the `assess_impact` tool accepts a single resource and an
+optional profile URL. MCP issue text can contain resource values.
+
+## Compile FHIR Shorthand
+
+Run from a project with a Maki configuration such as `maki.yaml` and FSH sources under `input/fsh`. The CLI includes the Maki compiler. Install the core package for your FHIR release and any project dependencies first. For R4 use the following commands.
+
+```sh
+octofhir package install hl7.fhir.r4.core@4.0.1
+octofhir --offline fsh build
+octofhir fsh build --snapshot --output generated --format json
+```
+
+The default output directory is `fsh-generated`. The compiler uses installed packages by default. Only `--install-dependencies` enables the compiler's automatic downloads. Keep conflicting versions in separate package stores for FSH compilation.
+
+## GitHub Actions
+
+```yaml
+steps:
+  - uses: actions/checkout@v4
+  - uses: octofhir/fhir-toolbox@cli-v0.1.0
+    with:
+      version: '0.1.0'
+  - run: octofhir --offline validate ./examples
+```
+
+To pin the archive independently, set the action's `sha256` input to the digest for your runner architecture. The setup step downloads the binary. Validation can then run offline.
+
+## Containers
+
+Build with the Linux release archives and `SHA256SUMS` in a directory called `artifacts`. From the repository root run the following commands.
+
+```sh
+docker build -f cli/Dockerfile -t octofhir-cli:local artifacts
+docker run --rm --network none -i octofhir-cli:local --offline validate - < patient.json
+```
+
+The image runs as UID 10001. Mount only the directories the command needs.
 
 ## Connect to an existing server
 
@@ -76,6 +168,13 @@ octofhir -p qa metadata --format table
 octofhir -p qa search Patient _id=demo
 octofhir -p qa get Patient/demo
 octofhir -p qa logout
+```
+
+OAuth clients may request a space-separated list of scopes. Omit `--scope` for the deployment's default. The server determines which permissions to grant.
+
+```sh
+octofhir -p qa login --auth-flow oauth --client-id example --username demo \
+  --password-stdin --scope 'user/Patient.rs'
 ```
 
 The client also supports `status`, `create`, `update`, `delete` and `history`. Use `--help` on each command for parameters. `--offline` disables network commands. Validation does not use HTTP credentials or send resources to a remote validator.

@@ -76,6 +76,9 @@ pub struct LoginArgs {
     /// OAuth client ID, required for both grants
     #[arg(long)]
     pub client_id: Option<String>,
+    /// Space-separated OAuth scopes. Omit to use the server default.
+    #[arg(long)]
+    pub scope: Option<String>,
     /// Read the OAuth client secret on stdin
     #[arg(long, conflicts_with_all = ["client_secret", "password_stdin"])]
     pub client_secret_stdin: bool,

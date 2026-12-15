@@ -27,6 +27,8 @@ fn doctor_and_completions_work_offline() {
     assert_eq!(info["version"], env!("CARGO_PKG_VERSION"));
     let names = info["commands"].as_array().unwrap();
     for (name, expected) in [
+        ("impact", cfg!(feature = "impact")),
+        ("fsh", cfg!(feature = "fsh")),
         ("login", cfg!(feature = "remote")),
         ("validate", cfg!(feature = "local")),
         ("ucum", cfg!(feature = "units")),

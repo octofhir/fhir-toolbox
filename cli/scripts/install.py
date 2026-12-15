@@ -13,6 +13,11 @@ import zipfile
 from pathlib import Path
 
 
+def fetch_release(url, path):
+    with urllib.request.urlopen(url, timeout=120) as response, path.open("xb") as out:
+        shutil.copyfileobj(response, out)
+
+
 def install(version, expected, directory, fetch):
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("Use an exact CLI release version")
@@ -71,7 +76,7 @@ if __name__ == "__main__":
         os.environ["OCTOFHIR_VERSION"],
         os.environ.get("OCTOFHIR_SHA256"),
         root,
-        urllib.request.urlretrieve,
+        fetch_release,
     )
     with open(os.environ["GITHUB_PATH"], "a", encoding="utf-8") as stream:
         print(root, file=stream)

@@ -88,7 +88,7 @@ pub async fn login(profile: &Profile, base: Base, mut args: LoginArgs) -> Result
     let credentials = match args.auth_flow {
         AuthFlow::Basic => {
             ensure!(
-                args.client_id.is_none() && args.client_secret.is_none(),
+                args.client_id.is_none() && args.client_secret.is_none() && args.scope.is_none(),
                 "OAuth options require --auth-flow oauth"
             );
             let (username, password) = user_password(&args)?;
@@ -109,6 +109,10 @@ pub async fn login(profile: &Profile, base: Base, mut args: LoginArgs) -> Result
                 .filter(|s| !s.is_empty())
                 .context("--client-id is required for OAuth")?;
             let mut form = vec![("client_id", id)];
+            if let Some(scope) = args.scope.as_deref() {
+                ensure!(!scope.trim().is_empty(), "OAuth scope cannot be empty");
+                form.push(("scope", scope));
+            }
             if let Some(secret) = args.client_secret.as_deref() {
                 ensure!(
                     !secret.is_empty() && args.username.is_none() && args.password.is_none(),
