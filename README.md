@@ -21,7 +21,7 @@ octofhir doctor
 printf '%s\n' '{"resourceType":"Patient","active":true}' | octofhir --offline validate -
 ```
 
-[Native downloads and checksums](https://github.com/octofhir/fhir-toolbox/releases/tag/cli-v0.1.0)
+[Native downloads and checksums](https://github.com/octofhir/fhir-toolbox/releases/tag/cli-v0.1.1)
 are available for Windows, macOS and Linux. See the [installation guide](cli/README.md)
 for npx, Docker and GitHub Actions. Try the [US Core upgrade example](cli/examples/us-core/README.md)
 to compare how two versions of an implementation guide validate synthetic patients.
