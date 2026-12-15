@@ -25,6 +25,8 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test
         run: cargo test --locked
+      - name: Check MCP on stdio with all default tools
+        run: timeout 60s python3 tests/stdio.py target/debug/fhir-toolbox --units
 
   embedded:
     name: Local packages (${{ matrix.mode }})
@@ -60,3 +62,6 @@ jobs:
             exit 1
           fi
           cargo test "${flags[@]}"
+      - name: Check MCP on stdio without registry or unit support
+        if: matrix.mode == 'cli'
+        run: timeout 60s python3 tests/stdio.py target/debug/fhir-toolbox

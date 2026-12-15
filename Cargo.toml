@@ -1,6 +1,6 @@
 [package]
 name = "fhir-toolbox"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.98"
 authors = ["OctoFHIR Team"]
@@ -27,9 +27,9 @@ registry = ["fhir-diff/registry"]
 
 [dependencies]
 async-trait = "0.1"
-fhir-diff = { version = "0.1.2", default-features = false }
-octofhir-fhirpath = { version = "0.5.12", default-features = false }
-octofhir-fhirschema = { version = "0.3.43", default-features = false }
+fhir-diff = { version = "0.2.0", default-features = false }
+octofhir-fhirpath = { version = "0.5.13", default-features = false }
+octofhir-fhirschema = { version = "0.4.0", default-features = false }
 octofhir-sof = "0.3.5"
 octofhir-ucum = { version = "0.9.4", optional = true, default-features = false, features = ["platform-math", "fhir-quantity"] }
 clap = { version = "4.6", features = ["derive"], optional = true }

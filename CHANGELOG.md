@@ -1,6 +1,25 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
+
+### Migrating from 0.1
+
+- The `fhir-toolbox` binary still serves MCP on stdio. Clients should refresh
+  `tools/list` to discover the eleven tools in the default build.
+- Update direct `octofhir-fhirschema` dependencies to 0.4 alongside Toolbox 0.2.
+  `Toolbox::builder` takes that crate's `FhirVersion`. FHIRPath now uses 0.5.13
+  and profile comparison uses fhir-diff 0.2.
+- With defaults disabled, opt into `mcp` for the server adapter and `registry`
+  for installation by package name. Embedded hosts supplying their own
+  package folders can omit both features.
+- When multiple profiles match, pass a versioned canonical from
+  `find_profiles`. Handle tool errors separately from completed validations
+  that report `valid: false`.
+
+### Changes
+
+- Validate up to 100 independent resources with `validate_many`. The ordered
+  results distinguish invalid resources from rows that could not be checked.
 
 - Inspect UCUM expressions and convert FHIR quantities with the optional
   `units` feature, enabled by default.

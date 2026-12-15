@@ -28,8 +28,10 @@ To use it from an MCP client, run it as a stdio server:
 
 ## Tools
 
-This table describes `main`. To run the current checkout with all tools, use
-`cargo install --locked --path .`. The 0.1.0 release has the original six tools.
+Version 0.2.0 provides eleven tools in the default build. Install the stdio
+server with `cargo install --locked fhir-toolbox --version 0.2.0`. Existing MCP
+clients can keep the same executable name and arguments. See the
+[upgrade notes](CHANGELOG.md#020) for library and profile selection changes.
 
 | Tool | What it does |
 |---|---|
@@ -62,7 +64,7 @@ stays offline.
 
 ## Pick a profile without guessing
 
-From a checkout of `main`, pass the `canonical` returned by `find_profiles`
+Pass the `canonical` returned by `find_profiles`
 to both `describe_profile` and `validate_resource`. The suffix is the version
 of the StructureDefinition. A package can have a different version.
 
@@ -145,7 +147,15 @@ argument parser. It still uses a Tokio runtime for asynchronous work.
 ## As a library
 
 [`Toolbox`](https://docs.rs/fhir-toolbox) depends on no transport, so a FHIR server can offer the same
-tools next to its own:
+tools next to its own. The following example uses registry installation.
+For folder paths only, remove `features = ["registry"]` from the dependency.
+
+```toml
+[dependencies]
+fhir-toolbox = { version = "0.2", default-features = false, features = ["registry"] }
+octofhir-fhirschema = { version = "0.4", default-features = false }
+serde_json = "1"
+```
 
 ```rust,no_run
 use fhir_toolbox::Toolbox;
