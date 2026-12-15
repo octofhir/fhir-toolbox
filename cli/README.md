@@ -1,0 +1,87 @@
+# OctoFHIR CLI
+
+Run local FHIR checks, inspect packages, or connect to an existing FHIR deployment. The executable contains no server, database migrations or container runtime. File validation and FHIRPath run locally.
+
+## Install
+
+Download the archive for your CPU and operating system from the [CLI release](https://github.com/octofhir/fhir-toolbox/releases/tag/cli-v0.1.0). Verify its digest against `SHA256SUMS` before unpacking. On macOS use `shasum -a 256`, on Linux use `sha256sum`, and on Windows use `Get-FileHash -Algorithm SHA256`. Put the executable in a directory on your PATH. Native archives do not require Rust.
+
+Check `command -v octofhir` or `Get-Command octofhir` first. If you built the earlier server client locally, keep it available for rollback until you have tested the new client. Both clients use the same executable name. Keep your existing `fhir-toolbox` installation for MCP clients or change their command to `octofhir` with `mcp` as the first argument.
+
+After the tap has synced the release, use Homebrew on macOS or Linux.
+
+```sh
+brew install octofhir/tap/octofhir
+octofhir doctor
+brew upgrade octofhir
+```
+
+With Node.js 20 or later and a system tar utility, run the release package directly. The first invocation downloads the native executable for the host and checks its digest. Prepare the cache before disconnecting from the network.
+
+```sh
+npx --yes --package=https://github.com/octofhir/fhir-toolbox/releases/download/cli-v0.1.0/octofhir-cli-0.1.0.tgz octofhir doctor
+```
+
+## First local check
+
+```sh
+printf '%s\n' '{"resourceType":"Patient","id":"demo","name":[{"family":"Rivera"}]}' > patient.json
+octofhir validate patient.json
+octofhir path 'Patient.name.family' patient.json
+octofhir --offline validate patient.json --format json
+octofhir ucum validate 'mg/dL'
+octofhir ucum convert 1000 mg g
+octofhir completions zsh > _octofhir
+```
+
+Use `--fhir r4` (default), `r4b`, `r5` or `r6`. Pass a directory to process JSON, NDJSON and JSONL files recursively in path order. Use `-` for standard input. NDJSON skips blank lines and reports one-based line numbers. Validation returns 0 on success, 1 for invalid data and 2 for input or execution errors. Failed records take precedence over invalid records. The JSON envelope has `results` and `summary` with total, valid, invalid and failed counts. NDJSON emits records without the envelope. SARIF and OperationOutcome are aggregate reports. Diagnostics may include input values or filenames. Store reports with the same protections as the source data.
+
+```sh
+octofhir validate ./examples --format sarif > report.sarif
+octofhir validate resources.ndjson --format ndjson
+octofhir validate - --ndjson --format operationoutcome < resources.ndjson
+octofhir path 'Patient.active' resources.ndjson --format json
+```
+
+## Packages and profiles
+
+The package commands use Canonical Manager configuration and its local store. Online search and install contact the configured registry. In offline mode search checks the local store and install requires the requested version to be present. Pin versions, commit the lockfile and check it in CI. Supply a directory or an installed package to validation, diff and MCP. Repeat `--package` for local bases required by a profile.
+
+```sh
+octofhir package search us.core
+octofhir package install hl7.fhir.us.core@9.0.0
+octofhir package list
+octofhir package resolve http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient
+octofhir package lock
+octofhir package lock --check
+octofhir package install hl7.fhir.us.core@9.0.0 --frozen-lockfile
+octofhir validate patient.json --package hl7.fhir.us.core@9.0.0 \
+  --ig-profile http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient
+octofhir package install hl7.fhir.us.core@6.1.0
+octofhir diff hl7.fhir.us.core@6.1.0 hl7.fhir.us.core@9.0.0 --format markdown
+octofhir mcp --package hl7.fhir.us.core@9.0.0
+```
+
+Use `diff --fail-on-breaking` to return status 1 for potential breaking changes. A profile change alone does not establish that a particular resource fails validation. Inspect the report notes for unresolved bases. Diff supports text, Markdown, JSON and SARIF. MCP reserves stdout for protocol messages. Use the full `--package` flag with `octofhir mcp`. The legacy `fhir-toolbox -p` syntax stays available on the previous executable.
+
+## Connect to an existing server
+
+HTTP commands use the deployment root. Resource operations append the FHIR path. A profile is selected by `--profile` / `-p` or `OCTOFHIR_PROFILE` (default `default`). The URL comes from `--server`, `OCTOFHIR_URL`, profile settings, then the saved login. Use a different profile for each deployment. The client checks the server identity before sending saved credentials. Use HTTPS outside the loopback interface. Use stdin for secrets. Credentials are stored locally as JSON, without encryption, under `~/.octofhir`. Restrict access to this directory and log out when finished.
+
+```sh
+octofhir -p qa config set server https://fhir.example.org
+octofhir -p qa login --username demo --password-stdin
+octofhir -p qa whoami
+octofhir -p qa metadata --format table
+octofhir -p qa search Patient _id=demo
+octofhir -p qa get Patient/demo
+octofhir -p qa logout
+```
+
+The client also supports `status`, `create`, `update`, `delete` and `history`. Use `--help` on each command for parameters. `--offline` disables network commands. Validation does not use HTTP credentials or send resources to a remote validator.
+
+## Development
+
+Build from this directory with `cargo build --locked`. Run `cargo test --locked` and `cargo clippy --locked --all-targets --all-features -- -D warnings`. Select features with `--no-default-features --features local` to build local validation and FHIRPath without the HTTP client, registry, SQLite or MCP transport. The sibling Toolbox library has its own manifest and lockfile.
+
+The CLI is licensed under Apache-2.0. The HTTP client adapts the original OctoFHIR server client, preserving its Apache-2.0 license and attribution. The existing Toolbox library retains its dual license.

@@ -1,0 +1,25 @@
+name: Set up OctoFHIR
+description: Install a verified OctoFHIR CLI release for subsequent workflow steps
+inputs:
+  version:
+    description: Exact CLI release without the cli-v prefix
+    default: '0.1.0'
+  sha256:
+    description: Optional independently pinned SHA-256 of the platform archive
+    required: false
+outputs:
+  path:
+    description: Absolute path of the installed executable
+    value: ${{ steps.install.outputs.path }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.13'
+    - id: install
+      shell: bash
+      env:
+        OCTOFHIR_VERSION: ${{ inputs.version }}
+        OCTOFHIR_SHA256: ${{ inputs.sha256 }}
+      run: python "$GITHUB_ACTION_PATH/cli/scripts/install.py"

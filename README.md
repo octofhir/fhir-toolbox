@@ -9,6 +9,14 @@
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg" alt="License: MIT OR Apache-2.0"></a>
 </p>
 
+## Command line
+
+The [OctoFHIR CLI](cli/README.md) provides local validation, FHIRPath, package management, UCUM, comparison, MCP and an HTTP client. The CLI lives in its own Cargo package under `cli/`. To try it from a checkout, run `cargo run --locked --manifest-path cli/Cargo.toml -- doctor`.
+
+The `fhir-toolbox` binary continues to speak MCP on stdio. Existing clients can keep their commands or switch to `octofhir mcp`.
+
+## Toolbox for agents
+
 An agent working with FHIR needs the definitions of the implementation guide in front of it, and a
 way to check what it writes. `fhir-toolbox` gives it both over the Model Context Protocol, with no
 server and no network once the packages are installed.

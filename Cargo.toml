@@ -10,7 +10,7 @@ repository = "https://github.com/octofhir/fhir-toolbox"
 description = "FHIR tools for agents, offline: find profiles and extensions, validate against an IG, evaluate FHIRPath, run views"
 keywords = ["fhir", "mcp", "agents", "validation", "healthcare"]
 categories = ["development-tools", "command-line-utilities"]
-exclude = [".github/"]
+exclude = [".github/", "cli/", "action.yml"]
 
 [[bin]]
 name = "fhir-toolbox"

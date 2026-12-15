@@ -8,6 +8,7 @@ from pathlib import Path
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("binary", type=Path)
 parser.add_argument("--units", action="store_true")
+parser.add_argument("--unified", action="store_true")
 args = parser.parse_args()
 
 
@@ -82,7 +83,12 @@ def check_server(process):
 
 
 with subprocess.Popen(
-    [args.binary.resolve(), "--fhir", "r4"],
+    [
+        args.binary.resolve(),
+        *(["--offline", "mcp"] if args.unified else []),
+        "--fhir",
+        "r4",
+    ],
     text=True,
     stdin=subprocess.PIPE,
     stdout=subprocess.PIPE,
