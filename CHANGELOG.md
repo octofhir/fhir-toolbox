@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2
+
+- Expose `Toolbox::validate` and `Toolbox::evaluate` for direct Rust calls.
+- Add `impact::Impact` to validate one resource against two isolated guides
+  with the same core release, plus an opt-in `assess_impact` MCP tool.
+- Require FHIRSchema 0.4.1 and FHIRPath 0.5.14.
+
 ## 0.2.1
 
 - Add `Builder::loaded_package` for services that already hold FHIR packages

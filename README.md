@@ -36,8 +36,8 @@ To use it from an MCP client, run it as a stdio server:
 
 ## Tools
 
-Version 0.2.1 provides eleven tools in the default build. Install the stdio
-server with `cargo install --locked fhir-toolbox --version 0.2.1`. Existing MCP
+Version 0.2.2 provides eleven tools in the default build. Install the stdio
+server with `cargo install --locked fhir-toolbox --version 0.2.2`. Existing MCP
 clients can keep the same executable name and arguments. See the
 [upgrade notes](CHANGELOG.md#020) for library and profile selection changes.
 
@@ -111,6 +111,28 @@ Use `validate_resource` to test a concrete example against both versions.
 Profile and extension searches and comparisons take `limit` (default 20) and
 `offset` (default 0). The total and severity counts always cover the full result.
 
+### Assess local resources against two package graphs
+
+Use `fhir_toolbox::impact::Impact::new(before, after).await?` with two
+`fhir_diff::Loaded` values for the same core release. Provide each root
+with its own bases. Reuse the pair across records and call
+`pair.assess(&resource, Some(profile_url)).await` with an unversioned
+canonical. Both sides select their own version of that URL. Without an
+explicit URL the tool uses matching `meta.profile` declarations, or the
+unique root profile for that resource type when none are declared.
+
+Each assessment contains the two verdicts, issues and a status.
+A missing or ambiguous profile or base gives `unresolved`. The other
+outcomes are `newly_invalid`, `newly_valid`, `unchanged_valid` and
+`unchanged_invalid`. These describe validation outcomes only. External
+terminology bindings are outside this check. Treat issue messages as
+sensitive because they can contain input values.
+
+Hosts can opt into the read-only `assess_impact` MCP tool with
+`Server::new(toolbox).with_impact(pair)`. The host selects both packages.
+The client supplies one resource and an optional profile URL. No package
+paths, URLs to fetch or remote validation services are accepted.
+
 ## Work with units
 
 The `units` feature adds two offline tools backed by
@@ -154,13 +176,18 @@ argument parser. It still uses a Tokio runtime for asynchronous work.
 
 ## As a library
 
+Use `toolbox.validate(&resource, Some(profile_url)).await?` for a typed
+validation result and `toolbox.evaluate(expression, Some(&resource)).await?`
+for FHIRPath values. Both methods reuse the prepared engines and work
+without MCP or the CLI.
+
 [`Toolbox`](https://docs.rs/fhir-toolbox) depends on no transport, so a FHIR server can offer the same
 tools next to its own. The following example uses registry installation.
 For folder paths only, remove `features = ["registry"]` from the dependency.
 
 ```toml
 [dependencies]
-fhir-toolbox = { version = "0.2", default-features = false, features = ["registry"] }
+fhir-toolbox = { version = "0.2.2", default-features = false, features = ["registry"] }
 octofhir-fhirschema = { version = "0.4", default-features = false }
 serde_json = "1"
 ```

@@ -8,6 +8,7 @@
 mod catalog;
 mod compare;
 mod error;
+pub mod impact;
 #[cfg(feature = "mcp")]
 pub mod mcp;
 mod packages;

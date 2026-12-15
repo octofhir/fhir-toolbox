@@ -647,7 +647,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-toolbox"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "clap",
@@ -1430,9 +1430,9 @@ dependencies = [
 
 [[package]]
 name = "octofhir-fhirpath"
-version = "0.5.13"
+version = "0.5.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "caa4d2bd2ae57de0ebdba3a9213a8b92da4f82b25f3fea17fb9cfd08d424bbcd"
+checksum = "c906596f4636432f072260b4c5300b38909ee48df1a2ba378014c665d53c555e"
 dependencies = [
  "anyhow",
  "ariadne",
@@ -1471,9 +1471,9 @@ dependencies = [
 
 [[package]]
 name = "octofhir-fhirschema"
-version = "0.4.0"
+version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c9f0cb00a02a2b7767b1d36db052bcf5e30f3bc2b7373ade7bd073e8aec1b883"
+checksum = "d24199383680a6a760e66d37a5716c626230ec7921db7a1ddd33f529f0ee3431"
 dependencies = [
  "async-recursion",
  "async-trait",

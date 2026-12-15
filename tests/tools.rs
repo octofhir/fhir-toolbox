@@ -186,7 +186,11 @@ async fn fhirpath_and_views_run_on_resources() {
 #[tokio::test]
 async fn the_protocol_lists_and_calls_tools() {
     let (_directory, folder) = package();
-    let server = Server::new(toolbox(&folder).await);
+    let load = || fhir_diff::load(folder.to_str().unwrap()).unwrap();
+    let impact = fhir_toolbox::impact::Impact::new(load(), load())
+        .await
+        .unwrap();
+    let server = Server::new(toolbox(&folder).await).with_impact(impact);
     let (client, transport) = tokio::io::duplex(1 << 16);
     tokio::spawn(async move {
         let running = server.serve(transport).await.unwrap();
@@ -219,7 +223,7 @@ async fn the_protocol_lists_and_calls_tools() {
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert_eq!(
         tools.len(),
-        if cfg!(feature = "units") { 11 } else { 9 },
+        if cfg!(feature = "units") { 12 } else { 10 },
         "{listed}"
     );
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
@@ -228,6 +232,23 @@ async fn the_protocol_lists_and_calls_tools() {
         json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
             "params": {"name": name, "arguments": arguments}})
     };
+    let assessment = ask(call(
+        20,
+        "assess_impact",
+        json!({"resource":{"resourceType":"Patient","active":true}}),
+    ))
+    .await;
+    assert_eq!(
+        assessment["result"]["structuredContent"]["status"], "unchanged_invalid",
+        "{assessment}"
+    );
+    let rejected = ask(call(
+        21,
+        "assess_impact",
+        json!({"resource":{"resourceType":"Patient"},"from":"untrusted"}),
+    ))
+    .await;
+    assert!(rejected.get("error").is_some());
     let done = ask(call(3, "evaluate_fhirpath", json!({"expression": "1 + 1"}))).await;
     assert_eq!(done["result"]["structuredContent"]["result"], json!([2]));
     let failed = ask(call(4, "evaluate_fhirpath", json!({"expression": "1 +"}))).await;

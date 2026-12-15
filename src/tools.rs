@@ -285,6 +285,25 @@ impl Toolbox {
         resource: &Value,
         profile: Option<&Definition>,
     ) -> Result<Value, Error> {
+        let result = self.validate_definition(resource, profile).await?;
+        serde_json::to_value(result).map_err(|error| Error::Failed(error.to_string()))
+    }
+
+    /// Validate one resource, optionally selecting an exact loaded profile.
+    pub async fn validate(
+        &self,
+        resource: &Value,
+        profile: Option<&str>,
+    ) -> Result<octofhir_fhirschema::ValidationResult, Error> {
+        self.validate_definition(resource, profile.map(|p| self.definition(p)).transpose()?)
+            .await
+    }
+
+    async fn validate_definition(
+        &self,
+        resource: &Value,
+        profile: Option<&Definition>,
+    ) -> Result<octofhir_fhirschema::ValidationResult, Error> {
         let kind = resource["resourceType"]
             .as_str()
             .filter(|kind| !kind.trim().is_empty())
@@ -304,12 +323,22 @@ impl Toolbox {
                     .unwrap_or_else(|| "profile compilation failed".into()),
             ));
         }
-        serde_json::to_value(&result).map_err(|error| Error::Failed(error.to_string()))
+        Ok(result)
     }
 
     async fn evaluate_fhirpath(&self, arguments: &Value) -> Result<Value, Error> {
         let expression = string(arguments, "expression")?;
-        let input = match arguments.get("resource") {
+        let values = self.evaluate(expression, arguments.get("resource")).await?;
+        Ok(json!({"result":values}))
+    }
+
+    /// Evaluate a FHIRPath expression with a resource or an empty collection.
+    pub async fn evaluate(
+        &self,
+        expression: &str,
+        resource: Option<&Value>,
+    ) -> Result<Vec<Value>, Error> {
+        let input = match resource {
             Some(resource) => {
                 Collection::from_json_resource(resource.clone(), Some(self.model.clone()))
                     .await
@@ -328,7 +357,7 @@ impl Toolbox {
             .iter()
             .map(|item| item.to_json_value())
             .collect();
-        Ok(json!({"result": values}))
+        Ok(values)
     }
 
     async fn run_view(&self, arguments: &Value) -> Result<Value, Error> {
