@@ -633,9 +633,9 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fhir-diff"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b45e0e3214a56edc8aa6b6b103a6c6ab89c71fc84d0bfae9d2622264b04f764"
+checksum = "85c0ba91bf214646b78af3f0bc98178025f20125eebe72c0e3d8074bf6522f72"
 dependencies = [
  "bigdecimal",
  "octofhir-canonical-manager",
@@ -647,7 +647,7 @@ dependencies = [
 
 [[package]]
 name = "fhir-toolbox"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "async-trait",
  "clap",
@@ -1363,9 +1363,9 @@ dependencies = [
 
 [[package]]
 name = "octofhir-canonical-core"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "43bd830324783a619279509e23aaf9f97089f63fd9ea08fef38aaf5d8c3f33d5"
+checksum = "70a3f64ce4787a723edc22f4a4632a05d0e6a8991d2bf370b389e3d9c53b75d5"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1395,6 +1395,7 @@ dependencies = [
  "sha1",
  "sha2",
  "tar",
+ "tempfile",
  "thiserror",
  "tokio",
  "toml",
@@ -1407,9 +1408,9 @@ dependencies = [
 
 [[package]]
 name = "octofhir-canonical-manager"
-version = "0.2.17"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45f5e2d29454d04006a43d2d580267e81466064e2ce9f10340a0e93383bab7cb"
+checksum = "35206fedb59a64280841960190b3892bb6bce5c65f748706d364658522c60af2"
 dependencies = [
  "octofhir-canonical-core",
 ]

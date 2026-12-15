@@ -1,6 +1,6 @@
 [package]
 name = "fhir-toolbox"
-version = "0.2.2"
+version = "0.2.3"
 edition = "2024"
 rust-version = "1.98"
 authors = ["OctoFHIR Team"]
@@ -10,7 +10,7 @@ repository = "https://github.com/octofhir/fhir-toolbox"
 description = "FHIR tools for agents, offline: find profiles and extensions, validate against an IG, evaluate FHIRPath, run views"
 keywords = ["fhir", "mcp", "agents", "validation", "healthcare"]
 categories = ["development-tools", "command-line-utilities"]
-exclude = [".github/", "cli/", "action.yml"]
+exclude = [".github/", "cli/", "action.yml", "actions/"]
 
 [[bin]]
 name = "fhir-toolbox"
@@ -27,7 +27,7 @@ registry = ["fhir-diff/registry"]
 
 [dependencies]
 async-trait = "0.1"
-fhir-diff = { version = "0.2.0", default-features = false }
+fhir-diff = { version = "0.2.1", default-features = false }
 octofhir-fhirpath = { version = "0.5.14", default-features = false }
 octofhir-fhirschema = { version = "0.4.1", default-features = false }
 octofhir-sof = "0.3.5"

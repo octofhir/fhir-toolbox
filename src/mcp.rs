@@ -14,11 +14,21 @@ use crate::{Error, Toolbox};
 
 /// A [`Toolbox`] as an MCP server: give it to [`rmcp::ServiceExt::serve`] with a transport.
 #[derive(Clone)]
-pub struct Server(Arc<Toolbox>, Option<Arc<crate::impact::Impact>>);
+pub struct Server(
+    Arc<Toolbox>,
+    Option<Arc<crate::impact::Impact>>,
+    Option<Arc<fhir_diff::semantic::Report>>,
+);
 
 impl Server {
     pub fn new(toolbox: Toolbox) -> Self {
-        Self(Arc::new(toolbox), None)
+        Self(Arc::new(toolbox), None, None)
+    }
+
+    /// Expose a fixed semantic diff without granting the caller file or network access.
+    pub fn with_contracts(mut self, report: fhir_diff::semantic::Report) -> Self {
+        self.2 = Some(Arc::new(report));
+        self
     }
 
     /// Expose a fixed pair of preloaded guides. Clients cannot choose paths or registries.
@@ -52,6 +62,12 @@ impl ServerHandler for Server {
                     "resource":{"type":"object"},"profile":{"type":"string","description":"Unversioned canonical profile URL"}
                 }}
             })))
+            .chain(self.2.as_ref().map(|_|serde_json::json!({
+                "name":"compare_contracts","title":"Compare guide contracts",
+                "description":"Compare terminology, search parameters and capabilities in the preconfigured root packages. Potential changes only.",
+                "annotations":{"readOnlyHint":true},
+                "inputSchema":{"type":"object","additionalProperties":false,"properties":{}}
+            })))
             .map(serde_json::from_value::<Tool>)
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
@@ -64,6 +80,14 @@ impl ServerHandler for Server {
         _context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let arguments = Value::Object(request.arguments.unwrap_or_default());
+        if request.name == "compare_contracts"
+            && let Some(report) = &self.2
+        {
+            if arguments != serde_json::json!({}) {
+                return Err(ErrorData::invalid_params("Expected no arguments", None));
+            }
+            return Ok(CallToolResult::structured(serde_json::json!(report.as_ref())).into());
+        }
         if request.name == "assess_impact"
             && let Some(pair) = &self.1
         {
@@ -80,9 +104,24 @@ impl ServerHandler for Server {
                     None,
                 ));
             }
-            let result = pair
+            let mut result = pair
                 .assess(&arguments["resource"], arguments["profile"].as_str())
                 .await;
+            // Free-form validator messages can include resource values.
+            for side in ["before", "after"] {
+                if let Some(map) = result[side].as_object_mut() {
+                    if let Some(error) = map.get_mut("error") {
+                        *error = serde_json::json!("Assessment unresolved");
+                    }
+                    if let Some(issues) = map.get_mut("issues").and_then(Value::as_array_mut) {
+                        for issue in issues {
+                            if let Some(fields) = issue.as_object_mut() {
+                                fields.remove("message");
+                            }
+                        }
+                    }
+                }
+            }
             return Ok(CallToolResult::structured(result).into());
         }
         match self.0.call(&request.name, &arguments).await {

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.3
+
+- Enable `mcp::Server::with_contracts` to serve a precomputed FHIR Diff 0.2.1 report.
+  The optional `compare_contracts` tool accepts no arguments.
+- Match each root profile by its canonical version within its own package graph.
+  Treat failed constraint evaluation as unresolved and preserve invariant identifiers.
+- Mask unknown property names in issue paths. The MCP assessment omits diagnostic messages
+  that may contain resource values. Rust callers must still protect full assessment results.
+
 ## 0.2.2
 
 - Expose `Toolbox::validate` and `Toolbox::evaluate` for direct Rust calls.

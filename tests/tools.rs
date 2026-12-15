@@ -190,7 +190,11 @@ async fn the_protocol_lists_and_calls_tools() {
     let impact = fhir_toolbox::impact::Impact::new(load(), load())
         .await
         .unwrap();
-    let server = Server::new(toolbox(&folder).await).with_impact(impact);
+    let catalog = fhir_diff::semantic::Catalog::new();
+    let contracts = fhir_diff::semantic::diff("original", &catalog, "proposed", &catalog);
+    let server = Server::new(toolbox(&folder).await)
+        .with_impact(impact)
+        .with_contracts(contracts);
     let (client, transport) = tokio::io::duplex(1 << 16);
     tokio::spawn(async move {
         let running = server.serve(transport).await.unwrap();
@@ -223,7 +227,7 @@ async fn the_protocol_lists_and_calls_tools() {
     let tools = listed["result"]["tools"].as_array().unwrap();
     assert_eq!(
         tools.len(),
-        if cfg!(feature = "units") { 12 } else { 10 },
+        if cfg!(feature = "units") { 13 } else { 11 },
         "{listed}"
     );
     assert_eq!(tools[0]["annotations"]["readOnlyHint"], true);
@@ -232,6 +236,18 @@ async fn the_protocol_lists_and_calls_tools() {
         json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
             "params": {"name": name, "arguments": arguments}})
     };
+    let contracts = ask(call(18, "compare_contracts", json!({}))).await;
+    assert_eq!(contracts["result"]["structuredContent"]["new"], "proposed");
+    let bad = ask(call(19, "compare_contracts", json!({"path":"untrusted"}))).await;
+    assert!(bad.get("error").is_some());
+    let sensitive = ask(call(
+        22,
+        "assess_impact",
+        json!({"resource":{"resourceType":"Patient","PrivateKey.smith":"privateValue"}}),
+    ))
+    .await;
+    assert!(!sensitive.to_string().contains("PrivateKey"));
+    assert!(!sensitive.to_string().contains("privateValue"));
     let assessment = ask(call(
         20,
         "assess_impact",

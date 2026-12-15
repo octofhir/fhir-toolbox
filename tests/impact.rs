@@ -84,3 +84,38 @@ async fn unresolved_is_not_a_changed_verdict() {
     r5.package.fhir_versions = vec!["5.0.0".into()];
     assert!(Impact::new(guide("1", 0), r5).await.is_err());
 }
+
+#[tokio::test]
+async fn failed_execution_is_distinct_from_an_invariant_returning_false() {
+    for (expression, expected) in [("false", "newly_invalid"), ("name.where(", "unresolved")] {
+        let mut next = guide("2", 0);
+        next.package.definitions[0].json["differential"]["element"][0]["constraint"] = json!([{
+            "key":"invariant-1","severity":"error","expression":expression,"human":"Example constraint"
+        }]);
+        let impact = Impact::new(guide("1", 0), next).await.unwrap();
+        let row = impact
+            .assess(&json!({"resourceType":"Patient","active":true}), Some(URL))
+            .await;
+        assert_eq!(row["status"], expected, "{row}");
+        assert_eq!(row["after"]["issues"][0]["constraint"], "invariant-1");
+        if expected == "unresolved" {
+            assert_eq!(row["after"]["reason"], "invariant.evaluation");
+        }
+    }
+}
+
+#[tokio::test]
+async fn root_profile_version_is_explicit_and_duplicate_roots_are_unresolved() {
+    let mut next = guide("2", 1);
+    let mut base = guide("1", 0).package;
+    base.name = "base".into();
+    base.definitions[0].json["version"] = json!("earlier");
+    next.dependencies.push(base.clone());
+    let patient = json!({"resourceType":"Patient","active":true});
+    let session = Impact::new(guide("1", 0), next.clone()).await.unwrap();
+    let result = session.assess(&patient, None).await;
+    assert_eq!(result["status"], "newly_invalid", "{result}");
+    next.package.definitions.extend(base.definitions);
+    let session = Impact::new(guide("1", 0), next).await.unwrap();
+    assert_eq!(session.assess(&patient, None).await["status"], "unresolved");
+}

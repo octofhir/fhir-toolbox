@@ -49,8 +49,8 @@ To use it from an MCP client, run it as a stdio server:
 
 ## Tools
 
-Version 0.2.2 provides eleven tools in the default build. Install the stdio
-server with `cargo install --locked fhir-toolbox --version 0.2.2`. Existing MCP
+Version 0.2.3 provides eleven tools in the default build. Install the stdio
+server with `cargo install --locked fhir-toolbox --version 0.2.3`. Existing MCP
 clients can keep the same executable name and arguments. See the
 [upgrade notes](CHANGELOG.md#020) for library and profile selection changes.
 
@@ -146,6 +146,14 @@ Hosts can opt into the read-only `assess_impact` MCP tool with
 The client supplies one resource and an optional profile URL. No package
 paths, URLs to fetch or remote validation services are accepted.
 
+### Compare terminology and integration contracts
+
+Precompute a `fhir_diff::semantic::Report` from two root catalogs and pass it to
+`Server::with_contracts`. An MCP client can then call `compare_contracts` without
+arguments. The report covers CodeSystem, ValueSet, SearchParameter and CapabilityStatement.
+Starting with 0.1.1, the [CLI](cli/README.md) exposes this tool alongside `assess_impact` when both
+`mcp --from` and `--to` are set. Paths and registry access stay under operator control.
+
 ## Work with units
 
 The `units` feature adds two offline tools backed by
@@ -200,7 +208,7 @@ For folder paths only, remove `features = ["registry"]` from the dependency.
 
 ```toml
 [dependencies]
-fhir-toolbox = { version = "0.2.2", default-features = false, features = ["registry"] }
+fhir-toolbox = { version = "0.2.3", default-features = false, features = ["registry"] }
 octofhir-fhirschema = { version = "0.4", default-features = false }
 serde_json = "1"
 ```
