@@ -3,7 +3,7 @@ description: Install a verified OctoFHIR CLI release for subsequent workflow ste
 inputs:
   version:
     description: Exact CLI release without the cli-v prefix
-    default: '0.1.0'
+    default: '0.1.1'
   sha256:
     description: Optional independently pinned SHA-256 of the platform archive
     required: false

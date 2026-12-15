@@ -2,7 +2,7 @@ name: OctoFHIR CLI
 on:
   push:
     branches: [main]
-    paths: ['cli/**', '.github/workflows/cli.yml', 'tests/stdio.py', 'action.yml']
+    paths: ['cli/**', 'actions/impact/**', '.github/workflows/cli.yml', 'tests/stdio.py', 'action.yml']
   pull_request:
   workflow_dispatch:
     inputs:
@@ -32,6 +32,33 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo test --locked --all-features
+      - run: python3 ../actions/impact/test.py target/debug/octofhir
+      - name: Prepare synthetic upgrade fixtures
+        run: |
+          echo "$PWD/target/debug" >> "$GITHUB_PATH"
+          python3 - <<'PYTHON'
+          import runpy
+          from pathlib import Path
+          helpers = runpy.run_path("../actions/impact/test.py")
+          root = Path("target")
+          helpers["guides"](root)
+          for key in ("OLD", "NEW"):
+              (root / helpers[key]).rename(root / key.lower())
+          (root / "patient.json").write_text('{"resourceType":"Patient","gender":"female"}')
+          PYTHON
+      - uses: ./actions/impact
+        id: assess
+        with:
+          from: cli/target/old
+          to: cli/target/new
+          input: cli/target/patient.json
+      - name: Check the private impact report
+        env:
+          REPORT: ${{ steps.assess.outputs.report-path }}
+          STATUS: ${{ steps.assess.outputs.exit-code }}
+        run: |
+          test "$STATUS" = "0"
+          jq -e '.summary.newly_valid == 1' "$REPORT"
       - run: cargo test --locked --no-default-features
       - name: Check isolated commands
         run: |

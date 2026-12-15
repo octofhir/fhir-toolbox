@@ -1,6 +1,6 @@
 {
   "name": "@octofhir/cli",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Native OctoFHIR CLI for FHIR resources, packages and servers",
   "license": "Apache-2.0",
   "repository": {

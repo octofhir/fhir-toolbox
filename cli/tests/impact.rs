@@ -214,3 +214,89 @@ fn inputs_are_compared_with_separate_pinned_bases() {
         2,
     );
 }
+
+#[test]
+fn local_html_preserves_exit_code_and_omits_patient_values() {
+    let tmp = tempfile::tempdir().unwrap();
+    guides(tmp.path());
+    let report = run(
+        tmp.path(),
+        &["-", "--ig-profile", PROFILE, "-f", "html"],
+        &regression().to_string(),
+        1,
+    );
+    assert!(report.contains("data-kind=\"newly_invalid\""));
+    assert!(report.contains("gender"));
+    assert!(report.contains("default-src 'none'"));
+}
+
+#[test]
+fn contract_gate_and_untrusted_definition_text() {
+    let tmp = tempfile::tempdir().unwrap();
+    guides(tmp.path());
+    for (side, code) in [("old", "family"), ("new", "surname")] {
+        fs::write(tmp.path().join(side).join("SearchParameter-family.json"),json!({
+            "resourceType":"SearchParameter","url":"https://example.test/<script>bad()</script>",
+            "type":"string","code":code,"base":["Patient"]
+        }).to_string()).unwrap();
+    }
+    for format in ["json", "html"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_octofhir"))
+            .current_dir(tmp.path())
+            .args([
+                "--offline",
+                "diff",
+                "old",
+                "new",
+                "--contracts",
+                "--fail-on-breaking",
+                "-f",
+                format,
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        let report = String::from_utf8(output.stdout).unwrap();
+        if format == "html" {
+            assert!(report.contains("&lt;script&gt;bad()"));
+            assert!(!report.contains("<script>bad()"));
+        } else {
+            let result: Value = serde_json::from_str(&report).unwrap();
+            assert_eq!(result["resources"][0]["changes"][0]["severity"], "breaking");
+        }
+    }
+}
+
+#[test]
+fn unknown_property_names_are_private_even_when_they_look_like_element_names() {
+    let tmp = tempfile::tempdir().unwrap();
+    guides(tmp.path());
+    for format in ["human", "json", "ndjson", "html"] {
+        let report = run(
+            tmp.path(),
+            &["-", "--ig-profile", PROFILE, "-f", format],
+            r#"{"resourceType":"Patient","MrSmith123":true,"MrSmith.name":"private"}"#,
+            0,
+        );
+        assert!(!report.contains("MrSmith"), "{report}");
+        assert!(report.contains("FS1001"));
+    }
+}
+
+#[test]
+fn invalid_encoding_is_local_to_one_record() {
+    let tmp = tempfile::tempdir().unwrap();
+    guides(tmp.path());
+    let mut data = vec![0xff, b'\n'];
+    data.extend(regression().to_string().bytes());
+    fs::write(tmp.path().join("input.ndjson"), data).unwrap();
+    let result: Value = serde_json::from_str(&run(
+        tmp.path(),
+        &["input.ndjson", "--ig-profile", PROFILE, "-f", "json"],
+        "",
+        2,
+    ))
+    .unwrap();
+    assert_eq!(result["results"][0]["error"], "input.invalid_utf8");
+    assert_eq!(result["results"][1]["status"], "newly_invalid");
+}

@@ -1,0 +1,81 @@
+name: OctoFHIR dataset impact
+description: Compare local FHIR data against two guides using the installed OctoFHIR CLI offline
+inputs:
+  from:
+    description: Original guide directory or installed name@version
+    required: true
+  to:
+    description: Updated guide directory or installed name@version
+    required: true
+  input:
+    description: Local JSON, Bundle, NDJSON file or directory
+    required: true
+  ig-profile:
+    description: Optional unversioned profile canonical URL for both guides
+    required: false
+    default: ''
+  format:
+    description: Local report format (json or html)
+    required: false
+    default: json
+outputs:
+  exit-code:
+    description: CLI status (0 no regressions, 1 newly invalid, 2 unresolved or error)
+    value: ${{ steps.assess.outputs.exit-code }}
+  report-path:
+    description: Absolute path of the private runner-local report, empty when no report was produced
+    value: ${{ steps.assess.outputs.report-path }}
+runs:
+  using: composite
+  steps:
+    - id: assess
+      shell: bash
+      env:
+        IMPACT_FROM: ${{ inputs.from }}
+        IMPACT_TO: ${{ inputs.to }}
+        IMPACT_INPUT: ${{ inputs.input }}
+        IMPACT_PROFILE: ${{ inputs.ig-profile }}
+        IMPACT_FORMAT: ${{ inputs.format }}
+      run: |
+        set -euo pipefail
+        umask 077
+        fail() {
+          printf '%s\n' "$1" >&2
+          printf 'exit-code=2\n' >> "$GITHUB_OUTPUT"
+          exit 2
+        }
+
+        [[ -n "$IMPACT_FROM" && -n "$IMPACT_TO" && -n "$IMPACT_INPUT" && "$IMPACT_INPUT" != - ]] ||
+          fail 'Provide both guides and a dataset path.'
+        case "$IMPACT_FORMAT" in
+          json|html) ;;
+          *) fail 'Expected json or html.' ;;
+        esac
+        cli=$(type -P octofhir) || fail 'Install octofhir on PATH before running the impact action.'
+        [[ "$RUNNER_TEMP" == /* && "$RUNNER_TEMP" != *$'\n'* && "$RUNNER_TEMP" != *$'\r'* ]] ||
+          fail 'Expected an absolute runner temporary directory.'
+        folder=$(mktemp -d "$RUNNER_TEMP/octofhir-impact.XXXXXXXX") ||
+          fail 'Cannot create a private report directory.'
+        report="$folder/impact.$IMPACT_FORMAT"
+        args=(--offline impact "--from=$IMPACT_FROM" "--to=$IMPACT_TO"
+              "--input=$IMPACT_INPUT" "--format=$IMPACT_FORMAT")
+        if [[ -n "$IMPACT_PROFILE" ]]; then
+          args+=("--ig-profile=$IMPACT_PROFILE")
+        fi
+
+        # Diagnostics may include user-controlled paths. Keep them out of workflow logs.
+        exec 3>"$report" || fail 'Cannot open the local report.'
+        status=0
+        "$cli" "${args[@]}" </dev/null >&3 2>/dev/null || status=$?
+        exec 3>&-
+        printf 'exit-code=%s\n' "$status" >> "$GITHUB_OUTPUT"
+        if [[ -s "$report" ]]; then
+          printf 'report-path=%s\n' "$report" >> "$GITHUB_OUTPUT"
+        fi
+        case "$status" in
+          0) printf 'No newly invalid resources.\n' ;;
+          1) printf 'Newly invalid resources found.\n' >&2 ;;
+          2) printf 'Unresolved resources or impact command error. Check the local report and guide setup.\n' >&2 ;;
+          *) printf 'Unexpected OctoFHIR CLI failure.\n' >&2 ;;
+        esac
+        exit "$status"

@@ -3,11 +3,11 @@
 Run the native CLI from the GitHub release with Node.js 20 or later and npm.
 
 ```sh
-npx --yes --package=https://github.com/octofhir/fhir-toolbox/releases/download/cli-v0.1.0/octofhir-cli-0.1.0.tgz octofhir doctor
+npx --yes --package=https://github.com/octofhir/fhir-toolbox/releases/download/cli-v0.1.1/octofhir-cli-0.1.1.tgz octofhir doctor
 ```
 
 Once the same package is published to npm, the equivalent command is
-`npx --yes --package=@octofhir/cli@0.1.0 octofhir doctor`.
+`npx --yes --package=@octofhir/cli@0.1.1 octofhir doctor`.
 
 The first run downloads the release archive for your platform from GitHub.
 The launcher checks its SHA-256, extracts the executable using system

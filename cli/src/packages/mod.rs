@@ -293,3 +293,26 @@ async fn list(manager: &CanonicalManager, query: Option<&str>, json_output: bool
     }
     Ok(())
 }
+
+#[cfg(any(feature = "diff", feature = "mcp"))]
+pub async fn installed_catalog(spec: &str) -> Result<fhir_diff::semantic::Catalog> {
+    let (name, version) = split_spec(spec)?;
+    let manager = manager().await?;
+    manager.assert_package_complete(name, version).await?;
+    let store = manager
+        .sqlite_storage_handle()
+        .context("Missing package store")?;
+    let mut catalog = fhir_diff::semantic::Catalog::new();
+    for kind in fhir_diff::semantic::RESOURCE_TYPES {
+        let mut rows = manager.find_by_type_and_package(kind, name).await?;
+        rows.retain(|r| r.package_version == version);
+        rows.sort_by(|a, b| a.id.cmp(&b.id));
+        for row in rows {
+            let resource = store.get_resource(&row).await?;
+            catalog
+                .ingest(&resource.content)
+                .map_err(anyhow::Error::msg)?;
+        }
+    }
+    Ok(catalog)
+}

@@ -4,7 +4,7 @@ Run local FHIR checks, inspect packages, or connect to an existing FHIR deployme
 
 ## Install
 
-Download the archive for your CPU and operating system from the [CLI release](https://github.com/octofhir/fhir-toolbox/releases/tag/cli-v0.1.0). Verify its digest against `SHA256SUMS` before unpacking. On macOS use `shasum -a 256`, on Linux use `sha256sum`, and on Windows use `Get-FileHash -Algorithm SHA256`. Put the executable in a directory on your PATH. Native archives do not require Rust.
+Download the archive for your CPU and operating system from the [CLI release](https://github.com/octofhir/fhir-toolbox/releases/tag/cli-v0.1.1). Verify its digest against `SHA256SUMS` before unpacking. On macOS use `shasum -a 256`, on Linux use `sha256sum`, and on Windows use `Get-FileHash -Algorithm SHA256`. Put the executable in a directory on your PATH. Native archives do not require Rust.
 
 Check `command -v octofhir` or `Get-Command octofhir` first. If you built the earlier server client locally, keep it available for rollback until you have tested the new client. Both clients use the same executable name. Keep your existing `fhir-toolbox` installation for MCP clients or change their command to `octofhir` with `mcp` as the first argument.
 
@@ -20,7 +20,7 @@ brew upgrade octofhir/tap/octofhir
 With Node.js 20 or later and a system tar utility, run the release package directly. The first invocation downloads the native executable for the host and checks its digest. Prepare the cache before disconnecting from the network.
 
 ```sh
-npx --yes --package=https://github.com/octofhir/fhir-toolbox/releases/download/cli-v0.1.0/octofhir-cli-0.1.0.tgz octofhir doctor
+npx --yes --package=https://github.com/octofhir/fhir-toolbox/releases/download/cli-v0.1.1/octofhir-cli-0.1.1.tgz octofhir doctor
 ```
 
 ## First local check
@@ -74,7 +74,7 @@ Retry a normal install to repair an interrupted download. Old locks created
 with Canonical Manager 0.2.17 may contain guessed archive URLs. If those URLs
 fail, reinstall in a clean store and review the regenerated lock.
 
-Use `diff --fail-on-breaking` to return status 1 for potential breaking changes. A profile change alone does not establish that a particular resource fails validation. Inspect the report notes for unresolved bases. Diff supports text, Markdown, JSON and SARIF. MCP reserves stdout for protocol messages. Use the full `--package` flag with `octofhir mcp`. The legacy `fhir-toolbox -p` syntax stays available on the previous executable.
+Use `diff --fail-on-breaking` to return status 1 for potential breaking changes. A profile change alone does not establish that a particular resource fails validation. Inspect the report notes for unresolved bases. Profile diff supports text, Markdown, JSON, HTML and SARIF. MCP reserves stdout for protocol messages. Use the full `--package` flag with `octofhir mcp`. The legacy `fhir-toolbox -p` syntax stays available on the previous executable.
 
 ## Check the effect on local data
 
@@ -119,7 +119,32 @@ The overlapping `previously_valid` count includes any known pass on the old
 guide. Exit 2 takes precedence for unresolved records or execution errors,
 then 1 for newly invalid resources, otherwise 0. When both guides are
 supplied to MCP the `assess_impact` tool accepts a single resource and an
-optional profile URL. MCP issue text can contain resource values.
+optional profile URL. The assessment suppresses free-form issue messages and masks
+unknown JSON keys. Treat results as sensitive. Invalid UTF-8 in NDJSON is reported per
+line. If an invariant cannot execute, the affected assessment is unresolved.
+
+## Inspect a guide upgrade locally
+
+```sh
+old=hl7.fhir.us.core@6.1.0
+new=hl7.fhir.us.core@9.0.0
+octofhir --offline diff "$old" "$new" -f html > profiles.html
+octofhir --offline diff "$old" "$new" --contracts -f html > contracts.html
+octofhir --offline impact --from "$old" --to "$new" --input patients.ndjson -f html > impact.html
+```
+
+Open a report directly in a browser. Filter rows by category or search for an
+element path, rule or issue code. The HTML embeds all styles and scripts and
+requires no server. Use NDJSON for large datasets to avoid loading a full table
+into a browser.
+
+`diff --contracts` reads only CodeSystem, ValueSet, SearchParameter and
+CapabilityStatement in the two root packages. It supports human, JSON and HTML
+output and the same breaking-change gate. Review changes to filters and imports
+with a pinned terminology provider. The CLI does not expand dynamic value sets.
+With both guides configured, MCP also exposes this report as `compare_contracts`
+with no arguments. Changes to a published capability statement describe an
+advertised interface. Verify behavior on a staging server before switching clients.
 
 ## Compile FHIR Shorthand
 
@@ -138,10 +163,16 @@ The default output directory is `fsh-generated`. The compiler uses installed pac
 ```yaml
 steps:
   - uses: actions/checkout@v4
-  - uses: octofhir/fhir-toolbox@cli-v0.1.0
+  - uses: octofhir/fhir-toolbox@cli-v0.1.1
     with:
-      version: '0.1.0'
+      version: '0.1.1'
   - run: octofhir --offline validate ./examples
+  - uses: octofhir/fhir-toolbox/actions/impact@cli-v0.1.1
+    with:
+      from: ./guides/old
+      to: ./guides/new
+      input: ./examples
+      format: html
 ```
 
 To pin the archive independently, set the action's `sha256` input to the digest for your runner architecture. The setup step downloads the binary. Validation can then run offline.
@@ -152,7 +183,7 @@ The [published Linux image](https://github.com/orgs/octofhir/packages/container/
 supports amd64 and arm64.
 
 ```sh
-docker run --rm --network none -i ghcr.io/octofhir/cli:0.1.0 --offline validate - < patient.json
+docker run --rm --network none -i ghcr.io/octofhir/cli:0.1.1 --offline validate - < patient.json
 ```
 
 To build locally, start with the Linux release archives and `SHA256SUMS` in a directory called `artifacts`. From the repository root run the following commands.

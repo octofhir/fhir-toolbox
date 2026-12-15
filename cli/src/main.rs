@@ -5,10 +5,14 @@ use anyhow::Result;
 use clap::{CommandFactory, Parser, Subcommand};
 use serde_json::json;
 
+#[cfg(any(feature = "diff", feature = "mcp"))]
+mod contracts;
 #[cfg(feature = "diff")]
 mod diff;
 #[cfg(feature = "fsh")]
 mod fsh;
+#[cfg(feature = "diff")]
+mod html;
 #[cfg(feature = "impact")]
 mod impact;
 #[cfg(feature = "local")]
@@ -164,16 +168,15 @@ async fn run(cli: Cli) -> Result<u8> {
             }
             let server = fhir_toolbox::mcp::Server::new(builder.build().await?);
             let server = if let (Some(old), Some(new)) = (from, to) {
-                let pair = fhir_toolbox::impact::Impact::new(
-                    load_package(&old).await?,
-                    load_package(&new).await?,
-                )
-                .await?;
+                let before = load_package(&old).await?;
+                let after = load_package(&new).await?;
+                let report = contracts::compare(&old, &new).await?;
+                let pair = fhir_toolbox::impact::Impact::new(before, after).await?;
                 anyhow::ensure!(
                     pair.version() == release,
                     "Select the guides' FHIR release with --fhir"
                 );
-                server.with_impact(pair)
+                server.with_impact(pair).with_contracts(report)
             } else {
                 server
             };

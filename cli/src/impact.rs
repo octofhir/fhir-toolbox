@@ -50,6 +50,7 @@ struct Summary {
 
 enum Format {
     Human,
+    Html,
     Json,
     Ndjson,
 }
@@ -92,11 +93,20 @@ fn verdict(side: &Value) -> Value {
         .into_iter()
         .flatten()
         .map(|issue| {
-            json!({"code":issue["code"],"severity":issue["severity"],"path":issue_path(issue)})
+            let mut item =
+                json!({"code":issue["code"],"severity":issue["severity"],"path":issue_path(issue)});
+            if let Some(key) = issue.get("constraint") {
+                item["constraint"] = key.clone();
+            }
+            item
         })
         .collect();
     issues.sort_by_cached_key(Value::to_string);
-    json!({"valid":side["valid"].as_bool(),"issues":issues})
+    let mut result = json!({"valid":side["valid"].as_bool(),"issues":issues});
+    if let Some(reason) = side["reason"].as_str() {
+        result["reason"] = json!(reason);
+    }
+    result
 }
 
 impl Report<'_> {
@@ -132,10 +142,13 @@ impl Report<'_> {
             row["error"] = json!(
                 result["input_error"]
                     .as_str()
+                    .or_else(|| result["after"]["reason"].as_str())
+                    .or_else(|| result["before"]["reason"].as_str())
                     .unwrap_or("assessment.unresolved")
             );
         }
         match self.format {
+            Format::Html => crate::html::assessment(self.out, &row)?,
             Format::Json => {
                 if summary.total > 1 {
                     write!(self.out, ",")?;
@@ -162,6 +175,9 @@ impl Report<'_> {
                             "  {side} {}",
                             issue["code"].as_str().unwrap_or("issue")
                         )?;
+                        if let Some(key) = issue["constraint"].as_str() {
+                            write!(self.out, " {key}")?;
+                        }
                         for (i, part) in issue["path"].as_array().into_iter().flatten().enumerate()
                         {
                             if let Some(field) = part.as_str() {
@@ -230,20 +246,24 @@ impl Report<'_> {
     }
 
     async fn read(&mut self, file: usize, mut input: impl BufRead, ndjson: bool) -> Result<()> {
-        let mut buffer = String::new();
         if !ndjson {
+            let mut buffer = String::new();
             if input.read_to_string(&mut buffer).is_err() {
                 return self.problem(file, None, "input.read");
             }
             return self.document(file, None, &buffer).await;
         }
+        let mut buffer = Vec::new();
         let previous = self.summary.total;
         for line in 1.. {
             buffer.clear();
-            match input.read_line(&mut buffer) {
+            match input.read_until(b'\n', &mut buffer) {
                 Ok(0) => break,
-                Ok(_) if buffer.trim().is_empty() => continue,
-                Ok(_) => self.document(file, Some(line), &buffer).await?,
+                Ok(_) => match std::str::from_utf8(&buffer) {
+                    Ok(text) if text.trim().is_empty() => continue,
+                    Ok(text) => self.document(file, Some(line), text).await?,
+                    Err(_) => self.problem(file, Some(line), "input.invalid_utf8")?,
+                },
                 Err(_) => return self.problem(file, Some(line), "input.read"),
             }
         }
@@ -256,6 +276,13 @@ impl Report<'_> {
     fn finish(self) -> Result<u8> {
         let s = self.summary;
         match self.format {
+            Format::Html => crate::html::end(
+                self.out,
+                &format!(
+                    "{} resources · {} previously valid · {} newly invalid · {} newly valid · {} unresolved",
+                    s.total, s.previously_valid, s.newly_invalid, s.newly_valid, s.unresolved
+                ),
+            )?,
             Format::Json => writeln!(self.out, "],\"summary\":{}}}", json!(s))?,
             Format::Ndjson => writeln!(self.out, "{}", json!({"summary":s}))?,
             Format::Human => writeln!(
@@ -283,13 +310,27 @@ pub async fn run(args: Args, format: Option<&str>) -> Result<u8> {
     let format = match format.unwrap_or("human") {
         "human" | "text" => Format::Human,
         "json" => Format::Json,
+        "html" => Format::Html,
         "ndjson" | "jsonl" => Format::Ndjson,
-        _ => bail!("Expected human, json or ndjson"),
+        _ => bail!("Expected human, json, html or ndjson"),
     };
     let old = crate::diff::side(&args.from, &args.old_bases).await?;
     let new = crate::diff::side(&args.to, &args.new_bases).await?;
+    let caption = format!(
+        "{} → {} · Local validation results. File, line and entry numbers identify the input without disclosing resource values.",
+        old.package.id(),
+        new.package.id()
+    );
     let engine = Impact::new(old, new).await?;
     let mut out = io::BufWriter::new(io::stdout().lock());
+    if matches!(format, Format::Html) {
+        crate::html::start(
+            &mut out,
+            "Dataset impact",
+            &caption,
+            ["Outcome", "Input", "Before", "After and next steps"],
+        )?;
+    }
     if matches!(format, Format::Json) {
         write!(out, "{{\"results\":[")?;
     }
