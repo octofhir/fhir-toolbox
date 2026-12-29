@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.4
+
+- Update the SQL on FHIR engine to octofhir-sof 0.4.0.
+
 ## 0.2.3
 
 - Enable `mcp::Server::with_contracts` to serve a precomputed FHIR Diff 0.2.1 report.
